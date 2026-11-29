@@ -192,7 +192,20 @@
 .client .meeting__meta { margin: 4px 0 0; font-size: var(--text-xs); color: var(--muted); }
 .client .meeting__when { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--ink); }
 .client .meeting__schedule { justify-self: start; margin-top: 8px; }
-.client .project-status .meeting .meeting-actions { display: flex; flex: none; flex-wrap: wrap; gap: 8px; margin-top: 0; }
+/* "Entrar na reunião" and "Adicionar à agenda": the same small round button,
+   the call to join filled (Fabio, 29 Nov 2026: a full-width black block over a
+   small outline button didn't match). */
+.client .project-status .meeting .meeting-actions {
+  display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 0;
+}
+/* One size for both: the same height and text, stacked at the card's full
+   width (Fabio, 29 Nov 2026: one above the other, they should be the same size). */
+.client .project-status .meeting .meeting-actions > * { flex: 1 1 auto; min-width: 0; }
+.client .project-status .meeting .meeting-actions .b,
+.client .project-status .meeting .calendar-options summary {
+  width: 100%; height: auto; min-height: var(--control-small); padding-inline: 14px;
+  font-size: var(--text-xs); justify-content: center; white-space: nowrap;
+}
 
 /* "Receber atualizações" (clients sign up, A32, A47): a grey panel like the meeting's. */
 .client .client-subscribe {
@@ -200,6 +213,17 @@
   background: var(--surface);
 }
 .client .client-subscribe h2 { font-size: var(--text-2xs); letter-spacing: var(--caps-spacing); color: var(--muted); }
+/* On a phone the title folds the box open and shut (Subscribe.tsx). */
+.client .client-subscribe h2:has(.client-subscribe__toggle) { margin: 0; }
+.client .client-subscribe:has([aria-expanded="true"]) h2 { margin-bottom: 6px; }
+.client .client-subscribe__toggle {
+  display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px; padding: 0;
+  border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit;
+  cursor: pointer;
+}
+.client .client-subscribe__toggle svg { width: 18px; height: 18px; flex: none; transition: transform .2s ease; }
+.client .client-subscribe__toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .client .client-subscribe__toggle svg { transition: none; } }
 .client .client-subscribe input {
   flex: 1; min-width: 0; height: var(--control-small); padding: 0 14px; border: 1px solid var(--line);
   border-radius: var(--r-pill); background: var(--raise); color: var(--ink); font-size: var(--text-sm);
