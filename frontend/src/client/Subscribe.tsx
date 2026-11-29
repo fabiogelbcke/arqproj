@@ -1,15 +1,54 @@
-// "Novidades por e-mail" on the client's page (A32, 20 Oct 2026): the address is
-// signed up at once and gets a welcome email with a link to stop them.
+// "Receber atualizações" on the client's page: one box, by email (A32, 20 Oct
+// 2026) or, where the office has it, by WhatsApp (A47), WhatsApp first (Fabio,
+// 29 Nov 2026: it's what clients use most). Each is signed up at once: the
+// address gets a welcome email with a link to stop them, the number a welcome
+// message saying how (SAIR). Both forms stay mounted while the switch hides one,
+// so what was typed in either survives a change of mind.
 import { useId, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 
 import { ApiError, api, call } from "../api/client";
 import { LIMITS } from "../api/limits";
+import { ChipGroup } from "../ui/ChipGroup";
 import { emailSuggestion, isEmail, tidyEmail } from "../ui/email";
 import { PendingContent } from "../ui/PendingContent";
 import { formatPhone, parsePhone } from "../ui/phone";
 
-export function Subscribe({ slug }: { slug: string }) {
+type Channel = "whatsapp" | "email";
+
+export function Subscribe({ slug, whatsapp = false }: { slug: string; whatsapp?: boolean }) {
+  const { t } = useTranslation();
+  const id = useId();
+  const [channel, setChannel] = useState<Channel>(whatsapp ? "whatsapp" : "email");
+  return (
+    <section className="client-subscribe" aria-labelledby={`${id}-title`}>
+      <h2 id={`${id}-title`}>{t("subscribe.title")}</h2>
+      {whatsapp && (
+        <ChipGroup
+          label={t("subscribe.channel")}
+          segmented
+          className="client-subscribe__channel"
+          value={channel}
+          onChange={(value) => setChannel(value as Channel)}
+          chips={[
+            { id: "whatsapp", label: t("subscribe.byWhatsApp") },
+            { id: "email", label: t("subscribe.byEmail") },
+          ]}
+        />
+      )}
+      {whatsapp && <WhatsAppForm slug={slug} hidden={channel !== "whatsapp"} />}
+      <EmailForm slug={slug} hidden={channel !== "email"} />
+    </section>
+  );
+}
+
+function failed(t: TFunction, failure: unknown): string {
+  const code = failure instanceof ApiError ? failure.code : "unexpected";
+  return code === "project_archived" ? t("subscribe.archived") : t(`errors.${code}`, { defaultValue: t("errors.unexpected") });
+}
+
+function EmailForm({ slug, hidden }: { slug: string; hidden: boolean }) {
   const { t } = useTranslation();
   const id = useId();
   const [email, setEmail] = useState("");
@@ -30,23 +69,18 @@ export function Subscribe({ slug }: { slug: string }) {
       setSent(address);
       setState("sent");
     } catch (failure) {
-      const code = failure instanceof ApiError ? failure.code : "unexpected";
-      setProblem(
-        code === "project_archived" ? t("subscribe.archived") : t(`errors.${code}`, { defaultValue: t("errors.unexpected") }),
-      );
+      setProblem(failed(t, failure));
       setState("idle");
     }
   };
   if (state === "sent")
     return (
-      <section className="client-subscribe" aria-labelledby={`${id}-title`}>
-        <h2 id={`${id}-title`}>{t("subscribe.title")}</h2>
-        <p role="status">{t("subscribe.sent", { email: sent })}</p>
-      </section>
+      <p role="status" hidden={hidden}>
+        {t("subscribe.sent", { email: sent })}
+      </p>
     );
   return (
-    <section className="client-subscribe" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`}>{t("subscribe.title")}</h2>
+    <div hidden={hidden}>
       <p>{t("subscribe.intro")}</p>
       <form onSubmit={send} noValidate>
         <label className="sr" htmlFor={id}>
@@ -90,14 +124,12 @@ export function Subscribe({ slug }: { slug: string }) {
           {problem}
         </p>
       )}
-    </section>
+    </div>
   );
 }
 
-// "Atualizações pelo WhatsApp" (A47), where the office has them: the number is
-// signed up at once and gets a welcome message saying how to stop (SAIR). Sent
-// with its +, so the server reads any country's number as this page did.
-export function SubscribeWhatsApp({ slug }: { slug: string }) {
+// Sent with its +, so the server reads any country's number as this page did.
+function WhatsAppForm({ slug, hidden }: { slug: string; hidden: boolean }) {
   const { t } = useTranslation();
   const id = useId();
   const [typed, setTyped] = useState("");
@@ -115,23 +147,18 @@ export function SubscribeWhatsApp({ slug }: { slug: string }) {
       setSent(phone);
       setState("sent");
     } catch (failure) {
-      const code = failure instanceof ApiError ? failure.code : "unexpected";
-      setProblem(
-        code === "project_archived" ? t("subscribe.archived") : t(`errors.${code}`, { defaultValue: t("errors.unexpected") }),
-      );
+      setProblem(failed(t, failure));
       setState("idle");
     }
   };
   if (state === "sent")
     return (
-      <section className="client-subscribe" aria-labelledby={`${id}-title`}>
-        <h2 id={`${id}-title`}>{t("subscribe.whatsappTitle")}</h2>
-        <p role="status">{t("subscribe.whatsappSent", { phone: formatPhone(sent) })}</p>
-      </section>
+      <p role="status" hidden={hidden}>
+        {t("subscribe.whatsappSent", { phone: formatPhone(sent) })}
+      </p>
     );
   return (
-    <section className="client-subscribe" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`}>{t("subscribe.whatsappTitle")}</h2>
+    <div hidden={hidden}>
       <p>{t("subscribe.whatsappIntro")}</p>
       <form onSubmit={send} noValidate>
         <label className="sr" htmlFor={id}>
@@ -150,8 +177,13 @@ export function SubscribeWhatsApp({ slug }: { slug: string }) {
           aria-invalid={problem ? true : undefined}
           aria-describedby={problem ? `${id}-problem ${id}-consent` : `${id}-consent`}
         />
-        <button className="b b--small b--primary" type="submit" disabled={state === "sending" || !typed.trim()}>
-          {t("subscribe.submit")}
+        <button
+          className="b b--small b--primary"
+          type="submit"
+          disabled={state === "sending" || !typed.trim()}
+          aria-busy={state === "sending" || undefined}
+        >
+          <PendingContent pending={state === "sending"}>{t("subscribe.submit")}</PendingContent>
         </button>
       </form>
       <p id={`${id}-consent`} className="client-subscribe__hint">
@@ -162,6 +194,6 @@ export function SubscribeWhatsApp({ slug }: { slug: string }) {
           {problem}
         </p>
       )}
-    </section>
+    </div>
   );
 }

@@ -19,6 +19,20 @@ a new entry too.
 
 ---
 
+## 2026-11-29 — A47: one "Receber atualizações" box, WhatsApp first
+
+**Was:** the client's page had two boxes, "Atualizações por e-mail" and, in
+offices with WhatsApp, "Atualizações pelo WhatsApp" after it.
+
+**Now:** one box, "Receber atualizações", with a WhatsApp / E-mail switch,
+WhatsApp chosen first. Each keeps what was typed when the client switches, and a
+client can sign up for both. Offices without WhatsApp show the email form alone,
+under the same title.
+
+**Why:** Fabio, 29 Nov 2026: two near-identical boxes in a row took room and
+left clients wondering whether to fill in both; WhatsApp first because it's what
+clients use most.
+
 ## 2026-11-26 — A47: the WhatsApp texts reworded for Meta; "responda SAIR" on the welcome and updates
 
 **Was:** the update read "Olá! Você tem novidades no projeto {{project}}, do

@@ -1087,13 +1087,16 @@
     "toPainel": "Ir para o painel"
   },
   "subscribe": {
-    "title": "Atualizações por e-mail",
+    "title": "Receber atualizações",
     "intro": "Receba um e-mail quando houver arquivos novos, mudança de etapa ou reunião marcada.",
     "email": "Seu e-mail",
     "placeholder": "seu@email.com",
     "submit": "Assinar",
     "sent": "{{email}} foi cadastrado para receber atualizações deste projeto.",
     "archived": "Este projeto não envia mais atualizações.",
+    "channel": "Como receber",
+    "byWhatsApp": "WhatsApp",
+    "byEmail": "E-mail",
     "whatsappTitle": "Atualizações pelo WhatsApp",
     "whatsappIntro": "Receba uma mensagem quando houver arquivos novos, mudança de etapa ou reunião marcada.",
     "whatsappPhone": "Seu WhatsApp",
