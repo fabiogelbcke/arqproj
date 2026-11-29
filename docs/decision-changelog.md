@@ -19,6 +19,24 @@ a new entry too.
 
 ---
 
+## 2026-11-29 — A47: the sign-up box folds on phones; "Inscrever-se"; no "do Unio"
+
+**Was:** the "Receber atualizações" box was always open; its button said
+"Assinar"; the WhatsApp intro said "Receba uma mensagem do Unio pelo WhatsApp
+quando houver arquivos novos, mudança de etapa ou reunião marcada.", naming
+Unio for Meta's opt-in rules (the entry below).
+
+**Now:** on a phone the box starts folded, every visit, and its title opens it.
+The button says "Inscrever-se". The intros say "Inscreva-se para receber
+atualizações sobre seu projeto pelo WhatsApp. Não enviaremos spam." (and "…por
+e-mail…").
+
+**Why:** Fabio, 29 Nov 2026: on a phone the box sits between the meeting and
+the files; "Assinar" can read as a paid subscription; and clients know the
+office, not Unio, so the name confused more than it explained. Accepted: the
+sign-up no longer names the sender; "pelo WhatsApp" stays, and the welcome
+message that follows at once names the project and the office.
+
 ## 2026-11-29 — A47: one "Receber atualizações" box, WhatsApp first
 
 **Was:** the client's page had two boxes, "Atualizações por e-mail" and, in
