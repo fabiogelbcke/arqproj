@@ -104,6 +104,23 @@ Its secret is `portal-staging-oauth-client-secret`; staging's `APP_SECRET`
 (signing and token encryption) is `portal-staging-app-secret`. Both are read
 by `portal-staging@` and named in `deploy/staging/service.yaml`.
 
+## WhatsApp on staging (A47, A48)
+
+Meta's side is in [whatsapp-updates.md](whatsapp-updates.md) ("Set up"): Unio's
+number +55 47 3170-4880, `WHATSAPP_PHONE_NUMBER_ID` 1496834270177830, shared with
+production. Staging's secrets, read by `portal-staging@` and named in
+`deploy/staging/service.yaml` (29 Nov 2026): `portal-staging-whatsapp-token`
+(the "Unio API" system user's token, Employee with the Unio app and WhatsApp
+account), `portal-staging-whatsapp-app-secret` (the Unio app's secret, which
+signs Meta's webhook calls), `portal-staging-whatsapp-verify-token` (typed in
+Meta when registering the webhook) and `portal-staging-whatsapp-test-numbers`
+(the only numbers staging messages, comma-separated international digits; a
+secret because they are people's numbers). Production has its own
+`portal-production-whatsapp-*` token, app secret and verify token (no test
+numbers), not yet in its service file. Meta sends events to one webhook address
+per app: `https://staging.myunio.app/api/whatsapp/webhook` while testing,
+production's when it goes live.
+
 ## Cloud Run `portal` (production)
 
 Same shape as staging (`deploy/production/service.yaml`), 0–4 instances, running
