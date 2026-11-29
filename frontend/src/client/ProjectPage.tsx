@@ -685,7 +685,7 @@ function MeetingCard({ page, slug, onEdit }: { page: Page; slug: string; onEdit?
       {meeting && (
         <div className="meeting-actions">
           {meeting.link && (
-            <a className="cbtn" href={meeting.link} target="_blank" rel="noopener noreferrer">
+            <a className="b b--small b--primary" href={meeting.link} target="_blank" rel="noopener noreferrer">
               {t("page.joinMeeting")}
             </a>
           )}
