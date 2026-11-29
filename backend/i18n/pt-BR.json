@@ -1088,7 +1088,7 @@
   },
   "subscribe": {
     "title": "Receber atualizações",
-    "intro": "Inscreva-se para receber um e-mail quando houver arquivos novos, mudança de etapa ou reunião marcada.",
+    "intro": "Inscreva-se para receber e-mails quando seu projeto for atualizado. Não enviaremos spam.",
     "email": "Seu e-mail",
     "placeholder": "seu@email.com",
     "submit": "Inscrever-se",
@@ -1098,7 +1098,7 @@
     "byWhatsApp": "WhatsApp",
     "byEmail": "E-mail",
     "whatsappTitle": "Atualizações pelo WhatsApp",
-    "whatsappIntro": "Inscreva-se para receber uma mensagem do Unio pelo WhatsApp quando houver arquivos novos, mudança de etapa ou reunião marcada.",
+    "whatsappIntro": "Inscreva-se para receber mensagens pelo WhatsApp quando seu projeto for atualizado. Não enviaremos spam.",
     "whatsappPhone": "Seu WhatsApp",
     "whatsappPlaceholder": "(11) 91234-5678",
     "whatsappSent": "Enviamos uma mensagem para {{phone}}. As atualizações deste projeto vão chegar por lá."

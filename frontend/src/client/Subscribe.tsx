@@ -2,8 +2,9 @@
 // 2026) or, where the office has it, by WhatsApp (A47), WhatsApp first (Fabio,
 // 29 Nov 2026: it's what clients use most). Each is signed up at once: the
 // address gets a welcome email with a link to stop them, the number a welcome
-// message saying how (SAIR). The WhatsApp intro names Unio and WhatsApp: what
-// the client is agreeing to, and from whom (Meta's opt-in rules). Both forms
+// message saying how (SAIR). The WhatsApp intro says it is WhatsApp, not
+// who sends it: clients know the office, not Unio (Fabio, 29 Nov 2026); the
+// welcome that follows names the project and the office. Both forms
 // stay mounted while the switch hides one, so what was typed in either survives
 // a change of mind. On a phone the box starts folded, every visit (Fabio, 29 Nov
 // 2026): it sits between the meeting and the files there.
