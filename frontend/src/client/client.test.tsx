@@ -166,7 +166,8 @@ describe("the client page", () => {
     const order = [...document.querySelectorAll("[data-movable]")].map((card) => card.getAttribute("data-movable"));
     expect(order.length).toBeGreaterThanOrEqual(2);
     expect(new Set(order).size).toBe(order.length);
-    expect(within(box).getByText(/responda SAIR/)).toBeInTheDocument(); // what they agree to
+    // What they agree to, and from whom: Meta's opt-in rules.
+    expect(within(box).getByText(/mensagem do Unio pelo WhatsApp/)).toBeInTheDocument();
     const field = within(box).getByLabelText("Seu WhatsApp");
     await userEvent.type(field, "(11) 3456-7890"); // a landline
     await userEvent.click(within(box).getByRole("button", { name: "Assinar" }));

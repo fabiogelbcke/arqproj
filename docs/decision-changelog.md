@@ -27,7 +27,11 @@ offices with WhatsApp, "Atualizações pelo WhatsApp" after it.
 **Now:** one box, "Receber atualizações", with a WhatsApp / E-mail switch,
 WhatsApp chosen first. Each keeps what was typed when the client switches, and a
 client can sign up for both. Offices without WhatsApp show the email form alone,
-under the same title.
+under the same title. The WhatsApp form loses its consent line ("Ao assinar, você
+concorda em receber mensagens automáticas do Unio pelo WhatsApp… responda
+SAIR"): its intro says "Receba uma mensagem do Unio pelo WhatsApp quando…",
+which keeps what Meta asks of an opt-in (that it is WhatsApp, and from whom), and
+the welcome and every update say how to stop.
 
 **Why:** Fabio, 29 Nov 2026: two near-identical boxes in a row took room and
 left clients wondering whether to fill in both; WhatsApp first because it's what
