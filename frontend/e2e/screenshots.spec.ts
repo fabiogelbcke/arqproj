@@ -456,6 +456,17 @@ test("@screenshots staff app", async ({ page, browser }) => {
   await visitor.getByRole("region", { name: "Últimas atualizações" }).waitFor();
   await shoot(visitor, "06c-atualizacoes");
   await visitor.keyboard.press("Escape");
+  // The sign-up box where the office has WhatsApp (A47): one box, WhatsApp first.
+  await visitor.route("**/api/pages/casa-jardim", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), whatsapp: true } });
+  });
+  await visitor.reload();
+  await visitor.getByRole("region", { name: "Receber atualizações" }).waitFor();
+  await shoot(visitor, "06w-receber-atualizacoes");
+  await visitor.unroute("**/api/pages/casa-jardim");
+  await visitor.reload();
+  await visitor.getByRole("heading", { name: "Etapas do projeto" }).waitFor();
 
   // Sharing files by link (A37): from a stage, its files ticked; then the link;
   // then the supplier's page it opens.
