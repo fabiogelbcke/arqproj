@@ -10,6 +10,7 @@ import { detailValue, googleCalendarLink, meetingWhen, paragraphs, type Page } f
 import { entriesFor } from "./Updates";
 import { shownFiles, sortFiles } from "./FileTools";
 import { cardIds } from "./ProjectPage";
+import { loadPhoneFormatting } from "../ui/phone";
 
 // The guided tour (Driver.js) is checked in the browser tests; here, when it starts.
 const tour = vi.hoisted(() => ({ startTour: vi.fn() }));
@@ -193,6 +194,20 @@ describe("the client page", () => {
     expect(within(box).getByLabelText("Seu WhatsApp")).toBeVisible();
     await userEvent.click(title);
     expect(within(box).getByLabelText("Seu WhatsApp")).not.toBeVisible();
+  });
+
+  it("shapes a number as it is typed, a Brazilian one and another country's", async () => {
+    at("/casa-jardim", { "GET /api/pages/casa-jardim": () => ({ body: { ...PAGE, whatsapp: true } }) });
+    const box = await screen.findByRole("region", { name: "Receber atualizações" });
+    const field = within(box).getByLabelText("Seu WhatsApp");
+    await loadPhoneFormatting(); // fetched on the field's first focus
+    await userEvent.type(field, "11987654321");
+    expect(field).toHaveValue("(11) 98765-4321");
+    await userEvent.type(field, "{Backspace}{Backspace}{Backspace}{Backspace}{Backspace}");
+    expect(field).toHaveValue("(11) 98765"); // the dash stays deleted
+    await userEvent.clear(field);
+    await userEvent.type(field, "+16506445790");
+    expect(field).toHaveValue("+1 650 644 5790");
   });
 
   it("on a larger screen, the sign-up box is simply open", async () => {

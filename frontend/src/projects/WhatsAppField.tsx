@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { LIMITS } from "../api/limits";
 import type { components } from "../api/schema";
 import { Button } from "../ui/Button";
-import { formatPhone, parsePhone } from "../ui/phone";
+import { formatPhone, loadPhoneFormatting, parsePhone, typingPhone } from "../ui/phone";
 import styles from "../ui/ui.module.css";
 
 type State = components["schemas"]["WhatsAppState"];
@@ -106,8 +106,9 @@ export function WhatsAppField({
               data-invalid={invalid || undefined}
               onChange={(event) => {
                 setTried(false);
-                onDraft(event.target.value);
+                onDraft(typingPhone(event.target.value, draft));
               }}
+              onFocus={() => void loadPhoneFormatting()}
               onKeyDown={(event) => {
                 if (event.key === "Enter") {
                   event.preventDefault(); // add it, don't send the form

@@ -26,6 +26,7 @@
     "@tanstack/react-query": "5.104.3",
     "driver.js": "1.8.0",
     "i18next": "26.4.5",
+    "libphonenumber-js": "1.13.16",
     "openapi-fetch": "0.17.0",
     "posthog-js": "^1.438.21",
     "react": "19.3.1",
