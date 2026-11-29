@@ -17,7 +17,7 @@ import { LIMITS } from "../api/limits";
 import { ChipGroup } from "../ui/ChipGroup";
 import { emailSuggestion, isEmail, tidyEmail } from "../ui/email";
 import { PendingContent } from "../ui/PendingContent";
-import { formatPhone, parsePhone } from "../ui/phone";
+import { formatPhone, loadPhoneFormatting, parsePhone, typingPhone } from "../ui/phone";
 import { useNarrow } from "./narrow";
 
 type Channel = "whatsapp" | "email";
@@ -234,7 +234,8 @@ function WhatsAppForm({ slug, hidden }: { slug: string; hidden: boolean }) {
           placeholder={t("subscribe.whatsappPlaceholder")}
           value={typed}
           readOnly={state === "sending"}
-          onChange={(event) => setTyped(event.target.value)}
+          onChange={(event) => setTyped(typingPhone(event.target.value, typed))}
+          onFocus={() => void loadPhoneFormatting()}
           aria-invalid={problem ? true : undefined}
           aria-describedby={problem ? `${id}-problem` : undefined}
         />
