@@ -28,8 +28,8 @@ Unio for Meta's opt-in rules (the entry below).
 
 **Now:** on a phone the box starts folded, every visit, and its title opens it.
 The button says "Inscrever-se". The intros say "Inscreva-se para receber
-mensagens pelo WhatsApp quando seu projeto for atualizado. Não enviaremos
-spam." (and "…receber e-mails…").
+atualizações sobre seu projeto pelo WhatsApp. Não enviaremos spam." (and "…por
+e-mail…").
 
 **Why:** Fabio, 29 Nov 2026: on a phone the box sits between the meeting and
 the files; "Assinar" can read as a paid subscription; and clients know the

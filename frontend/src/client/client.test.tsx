@@ -167,7 +167,7 @@ describe("the client page", () => {
     expect(order.length).toBeGreaterThanOrEqual(2);
     expect(new Set(order).size).toBe(order.length);
     // What they agree to: messages by WhatsApp about their project.
-    expect(within(box).getByText(/receber mensagens pelo WhatsApp quando seu projeto for atualizado/)).toBeInTheDocument();
+    expect(within(box).getByText(/atualizações sobre seu projeto pelo WhatsApp/)).toBeInTheDocument();
     const field = within(box).getByLabelText("Seu WhatsApp");
     await userEvent.type(field, "(11) 3456-7890"); // a landline
     await userEvent.click(within(box).getByRole("button", { name: "Inscrever-se" }));
