@@ -1289,12 +1289,13 @@ export function ProjectPage({
         <MeetingCard page={page} slug={slug} onEdit={canEdit ? () => setOpenEditor("meet") : undefined} />
       )}
     </div>,
-    // Clients add themselves to the emails (A32); not in edit mode, not when done
-    // or archived (the server would refuse every sign-up).
+    // Clients add themselves to the updates, by email (A32) or, where the office
+    // has it, WhatsApp (A47); not in edit mode, not when done or archived (the
+    // server would refuse every sign-up).
     ...(!canEdit && !page.completed && !page.archived
       ? [
           <div key="subscribe" data-movable="1">
-            <Subscribe slug={slug} />
+            <Subscribe slug={slug} whatsapp={page.whatsapp} />
           </div>,
         ]
       : []),

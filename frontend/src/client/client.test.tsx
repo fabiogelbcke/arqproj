@@ -58,6 +58,7 @@ const PAGE: Page = {
   in_proposal: false,
   proposal: null,
   proposal_url: null,
+  whatsapp: false,
 };
 
 function at(path: string, handlers: Record<string, () => { status?: number; body?: unknown }>) {
@@ -136,7 +137,7 @@ describe("the client page", () => {
       "POST /api/pages/casa-jardim/subscribe": () => ({ status: 204 }),
     });
     render(<ClientApp />);
-    const box = await screen.findByRole("region", { name: "Atualizações por e-mail" });
+    const box = await screen.findByRole("region", { name: "Receber atualizações" });
     const field = within(box).getByLabelText("Seu e-mail");
     await userEvent.type(field, "ana@gmail");
     await userEvent.click(within(box).getByRole("button", { name: "Assinar" }));
@@ -147,6 +148,71 @@ describe("the client page", () => {
     await userEvent.click(within(box).getByRole("button", { name: "Assinar" }));
     expect(await within(box).findByRole("status")).toHaveTextContent("ana@gmail.com foi cadastrado para receber atualizações deste projeto.");
     expect(sent.find((r) => r.path.endsWith("/subscribe"))?.body).toEqual({ email: "ana@gmail.com" });
+  });
+
+  it("signs a client up for the updates by WhatsApp, where the office has them (A47)", async () => {
+    window.history.pushState({}, "", "/casa-jardim");
+    const sent = fakeApi({
+      "GET /api/tenant": () => ({ body: TENANT }),
+      "GET /api/pages/casa-jardim": () => ({ body: { ...PAGE, whatsapp: true } }),
+      "POST /api/pages/casa-jardim/whatsapp": () => ({ status: 204 }),
+    });
+    render(<ClientApp />);
+    const box = await screen.findByRole("region", { name: "Receber atualizações" });
+    // One box, WhatsApp first: it's what clients use most.
+    expect(within(box).getByRole("radio", { name: "WhatsApp" })).toBeChecked();
+    // Each card that may change columns has its own place in the order: two with
+    // the same one swapped on every render, and the page never settled (balance.ts).
+    const order = [...document.querySelectorAll("[data-movable]")].map((card) => card.getAttribute("data-movable"));
+    expect(order.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(order).size).toBe(order.length);
+    // What they agree to, and from whom: Meta's opt-in rules.
+    expect(within(box).getByText(/mensagem do Unio pelo WhatsApp/)).toBeInTheDocument();
+    const field = within(box).getByLabelText("Seu WhatsApp");
+    await userEvent.type(field, "(11) 3456-7890"); // a landline
+    await userEvent.click(within(box).getByRole("button", { name: "Assinar" }));
+    expect(within(box).getByRole("alert")).toHaveTextContent("Informe um celular com DDD");
+    expect(sent.some((r) => r.path.endsWith("/whatsapp"))).toBe(false);
+    await userEvent.clear(field);
+    await userEvent.type(field, "(11) 98765-4321");
+    await userEvent.click(within(box).getByRole("button", { name: "Assinar" }));
+    expect(await within(box).findByRole("status")).toHaveTextContent("Enviamos uma mensagem para (11) 98765-4321.");
+    expect(sent.find((r) => r.path.endsWith("/whatsapp"))?.body).toEqual({ phone: "+5511987654321" });
+  });
+
+  it("offers no WhatsApp sign-up where the office doesn't have it", async () => {
+    at("/casa-jardim", { "GET /api/pages/casa-jardim": () => ({ body: PAGE }) });
+    const box = await screen.findByRole("region", { name: "Receber atualizações" });
+    expect(within(box).queryByRole("radio")).toBeNull(); // nothing to choose
+    expect(within(box).queryByLabelText("Seu WhatsApp")).toBeNull();
+    expect(within(box).getByLabelText("Seu e-mail")).toBeVisible();
+  });
+
+  it("switches between WhatsApp and email in one box, keeping what was typed", async () => {
+    window.history.pushState({}, "", "/casa-jardim");
+    const sent = fakeApi({
+      "GET /api/tenant": () => ({ body: TENANT }),
+      "GET /api/pages/casa-jardim": () => ({ body: { ...PAGE, whatsapp: true } }),
+      "POST /api/pages/casa-jardim/whatsapp": () => ({ status: 204 }),
+      "POST /api/pages/casa-jardim/subscribe": () => ({ status: 204 }),
+    });
+    render(<ClientApp />);
+    const box = await screen.findByRole("region", { name: "Receber atualizações" });
+    expect(within(box).getByLabelText("Seu e-mail")).not.toBeVisible(); // hidden until chosen
+    await userEvent.type(within(box).getByLabelText("Seu WhatsApp"), "(11) 98765");
+    await userEvent.click(within(box).getByRole("radio", { name: "E-mail" }));
+    expect(within(box).getByLabelText("Seu WhatsApp")).not.toBeVisible();
+    await userEvent.type(within(box).getByLabelText("Seu e-mail"), "ana@gmail.com");
+    await userEvent.click(within(box).getByRole("button", { name: "Assinar" }));
+    expect(await within(box).findByRole("status")).toHaveTextContent("ana@gmail.com foi cadastrado");
+    // Back to WhatsApp: the number is still there, and it signs up too.
+    await userEvent.click(within(box).getByRole("radio", { name: "WhatsApp" }));
+    const phone = within(box).getByLabelText("Seu WhatsApp");
+    expect(phone).toHaveValue("(11) 98765");
+    await userEvent.type(phone, "-4321");
+    await userEvent.click(within(box).getByRole("button", { name: "Assinar" }));
+    expect(await within(box).findByRole("status")).toHaveTextContent("Enviamos uma mensagem para (11) 98765-4321.");
+    expect(sent.filter((r) => r.path.endsWith("/subscribe") || r.path.endsWith("/whatsapp"))).toHaveLength(2);
   });
 
   it("names the address it sent, even if the box changed meanwhile", async () => {
@@ -164,7 +230,7 @@ describe("the client page", () => {
       ),
     );
     render(<ClientApp />);
-    const box = await screen.findByRole("region", { name: "Atualizações por e-mail" });
+    const box = await screen.findByRole("region", { name: "Receber atualizações" });
     const field = within(box).getByLabelText("Seu e-mail");
     await userEvent.type(field, "ana@gmail.com");
     await userEvent.click(within(box).getByRole("button", { name: "Assinar" }));
@@ -177,7 +243,7 @@ describe("the client page", () => {
     // An archived one would refuse every sign-up.
     at("/casa-jardim", { "GET /api/pages/casa-jardim": () => ({ body: { ...PAGE, [state]: true } }) });
     expect(await screen.findByRole("heading", { level: 1 })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Atualizações por e-mail" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Receber atualizações" })).toBeNull();
   });
 
   it("says when a project archived since the page loaded sends no more updates", async () => {
@@ -185,7 +251,7 @@ describe("the client page", () => {
       "GET /api/pages/casa-jardim": () => ({ body: PAGE }),
       "POST /api/pages/casa-jardim/subscribe": () => ({ status: 409, body: { error: "project_archived" } }),
     });
-    const box = await screen.findByRole("region", { name: "Atualizações por e-mail" });
+    const box = await screen.findByRole("region", { name: "Receber atualizações" });
     await userEvent.type(within(box).getByLabelText("Seu e-mail"), "ana@gmail.com");
     await userEvent.click(within(box).getByRole("button", { name: "Assinar" }));
     expect(await within(box).findByRole("alert")).toHaveTextContent("Este projeto não envia mais atualizações.");
@@ -746,9 +812,9 @@ describe("edit mode", () => {
 
   it("in edit mode, the client's own \"Atualizações por e-mail\" box gives way", async () => {
     withRecipients([{ email: "ana@x.com", subscribed: true }]);
-    expect(await screen.findByRole("region", { name: "Atualizações por e-mail" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Receber atualizações" })).toBeInTheDocument();
     await startEditing();
-    expect(screen.queryByRole("region", { name: "Atualizações por e-mail" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Receber atualizações" })).toBeNull();
   });
 
   it("in edit mode, a page without a cover offers one in its place, cropped to 3:2", async () => {
