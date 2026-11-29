@@ -140,12 +140,12 @@ describe("the client page", () => {
     const box = await screen.findByRole("region", { name: "Receber atualizações" });
     const field = within(box).getByLabelText("Seu e-mail");
     await userEvent.type(field, "ana@gmail");
-    await userEvent.click(within(box).getByRole("button", { name: "Assinar" }));
+    await userEvent.click(within(box).getByRole("button", { name: "Inscrever-se" }));
     expect(within(box).getByRole("alert")).toHaveTextContent("Informe um e-mail válido");
     expect(sent.some((r) => r.path.endsWith("/subscribe"))).toBe(false);
     await userEvent.type(field, ".con");
     await userEvent.click(within(box).getByRole("button", { name: "ana@gmail.com" })); // the typo's fix
-    await userEvent.click(within(box).getByRole("button", { name: "Assinar" }));
+    await userEvent.click(within(box).getByRole("button", { name: "Inscrever-se" }));
     expect(await within(box).findByRole("status")).toHaveTextContent("ana@gmail.com foi cadastrado para receber atualizações deste projeto.");
     expect(sent.find((r) => r.path.endsWith("/subscribe"))?.body).toEqual({ email: "ana@gmail.com" });
   });
@@ -170,12 +170,12 @@ describe("the client page", () => {
     expect(within(box).getByText(/mensagem do Unio pelo WhatsApp/)).toBeInTheDocument();
     const field = within(box).getByLabelText("Seu WhatsApp");
     await userEvent.type(field, "(11) 3456-7890"); // a landline
-    await userEvent.click(within(box).getByRole("button", { name: "Assinar" }));
+    await userEvent.click(within(box).getByRole("button", { name: "Inscrever-se" }));
     expect(within(box).getByRole("alert")).toHaveTextContent("Informe um celular com DDD");
     expect(sent.some((r) => r.path.endsWith("/whatsapp"))).toBe(false);
     await userEvent.clear(field);
     await userEvent.type(field, "(11) 98765-4321");
-    await userEvent.click(within(box).getByRole("button", { name: "Assinar" }));
+    await userEvent.click(within(box).getByRole("button", { name: "Inscrever-se" }));
     expect(await within(box).findByRole("status")).toHaveTextContent("Enviamos uma mensagem para (11) 98765-4321.");
     expect(sent.find((r) => r.path.endsWith("/whatsapp"))?.body).toEqual({ phone: "+5511987654321" });
   });
@@ -225,14 +225,14 @@ describe("the client page", () => {
     await userEvent.click(within(box).getByRole("radio", { name: "E-mail" }));
     expect(within(box).getByLabelText("Seu WhatsApp")).not.toBeVisible();
     await userEvent.type(within(box).getByLabelText("Seu e-mail"), "ana@gmail.com");
-    await userEvent.click(within(box).getByRole("button", { name: "Assinar" }));
+    await userEvent.click(within(box).getByRole("button", { name: "Inscrever-se" }));
     expect(await within(box).findByRole("status")).toHaveTextContent("ana@gmail.com foi cadastrado");
     // Back to WhatsApp: the number is still there, and it signs up too.
     await userEvent.click(within(box).getByRole("radio", { name: "WhatsApp" }));
     const phone = within(box).getByLabelText("Seu WhatsApp");
     expect(phone).toHaveValue("(11) 98765");
     await userEvent.type(phone, "-4321");
-    await userEvent.click(within(box).getByRole("button", { name: "Assinar" }));
+    await userEvent.click(within(box).getByRole("button", { name: "Inscrever-se" }));
     expect(await within(box).findByRole("status")).toHaveTextContent("Enviamos uma mensagem para (11) 98765-4321.");
     expect(sent.filter((r) => r.path.endsWith("/subscribe") || r.path.endsWith("/whatsapp"))).toHaveLength(2);
   });
@@ -255,7 +255,7 @@ describe("the client page", () => {
     const box = await screen.findByRole("region", { name: "Receber atualizações" });
     const field = within(box).getByLabelText("Seu e-mail");
     await userEvent.type(field, "ana@gmail.com");
-    await userEvent.click(within(box).getByRole("button", { name: "Assinar" }));
+    await userEvent.click(within(box).getByRole("button", { name: "Inscrever-se" }));
     await userEvent.type(field, "x"); // while it's on its way
     answer(new Response(null, { status: 204 }));
     expect(await within(box).findByRole("status")).toHaveTextContent("ana@gmail.com foi cadastrado para receber");
@@ -275,7 +275,7 @@ describe("the client page", () => {
     });
     const box = await screen.findByRole("region", { name: "Receber atualizações" });
     await userEvent.type(within(box).getByLabelText("Seu e-mail"), "ana@gmail.com");
-    await userEvent.click(within(box).getByRole("button", { name: "Assinar" }));
+    await userEvent.click(within(box).getByRole("button", { name: "Inscrever-se" }));
     expect(await within(box).findByRole("alert")).toHaveTextContent("Este projeto não envia mais atualizações.");
   });
 
