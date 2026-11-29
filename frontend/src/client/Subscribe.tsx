@@ -2,7 +2,8 @@
 // 2026) or, where the office has it, by WhatsApp (A47), WhatsApp first (Fabio,
 // 29 Nov 2026: it's what clients use most). Each is signed up at once: the
 // address gets a welcome email with a link to stop them, the number a welcome
-// message saying how (SAIR). Both forms stay mounted while the switch hides one,
+// message saying how (SAIR). The WhatsApp intro names Unio and WhatsApp: what
+// the client is agreeing to, and from whom (Meta's opt-in rules). Both forms stay mounted while the switch hides one,
 // so what was typed in either survives a change of mind.
 import { useId, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -175,7 +176,7 @@ function WhatsAppForm({ slug, hidden }: { slug: string; hidden: boolean }) {
           readOnly={state === "sending"}
           onChange={(event) => setTyped(event.target.value)}
           aria-invalid={problem ? true : undefined}
-          aria-describedby={problem ? `${id}-problem ${id}-consent` : `${id}-consent`}
+          aria-describedby={problem ? `${id}-problem` : undefined}
         />
         <button
           className="b b--small b--primary"
@@ -186,9 +187,6 @@ function WhatsAppForm({ slug, hidden }: { slug: string; hidden: boolean }) {
           <PendingContent pending={state === "sending"}>{t("subscribe.submit")}</PendingContent>
         </button>
       </form>
-      <p id={`${id}-consent`} className="client-subscribe__hint">
-        {t("subscribe.whatsappConsent")}
-      </p>
       {problem && (
         <p id={`${id}-problem`} className="client-subscribe__problem" role="alert">
           {problem}

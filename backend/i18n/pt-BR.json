@@ -1098,10 +1098,9 @@
     "byWhatsApp": "WhatsApp",
     "byEmail": "E-mail",
     "whatsappTitle": "Atualizações pelo WhatsApp",
-    "whatsappIntro": "Receba uma mensagem quando houver arquivos novos, mudança de etapa ou reunião marcada.",
+    "whatsappIntro": "Receba uma mensagem do Unio pelo WhatsApp quando houver arquivos novos, mudança de etapa ou reunião marcada.",
     "whatsappPhone": "Seu WhatsApp",
     "whatsappPlaceholder": "(11) 91234-5678",
-    "whatsappConsent": "Ao assinar, você concorda em receber mensagens automáticas do Unio pelo WhatsApp sobre este projeto. Para parar, responda SAIR.",
     "whatsappSent": "Enviamos uma mensagem para {{phone}}. As atualizações deste projeto vão chegar por lá."
   },
   "preview": {
