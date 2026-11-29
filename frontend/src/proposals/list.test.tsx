@@ -7,8 +7,6 @@ import type { ProposalRow } from "./proposals";
 
 afterEach(() => vi.unstubAllGlobals());
 
-const WITH_PROPOSALS = { ...ME, features: ["proposals"] };
-
 function row(changes: Partial<ProposalRow>): ProposalRow {
   return {
     project_id: "p-1",
@@ -35,7 +33,7 @@ const ROWS = [
 function api(extra = {}) {
   return fakeApi({
     "GET /api/tenant": () => ({ body: TENANT }),
-    "GET /api/me": () => ({ body: WITH_PROPOSALS }),
+    "GET /api/me": () => ({ body: ME }),
     "GET /api/proposals": () => ({ body: ROWS }),
     "GET /api/onboarding": () => ({ body: { storage_connected: true, office_details: true, has_project: true } }),
     ...extra,
@@ -43,18 +41,11 @@ function api(extra = {}) {
 }
 
 describe("the Propostas tab (A42)", () => {
-  it("is a tab beside Projetos only where proposals are switched on", async () => {
+  it("is a tab beside Projetos", async () => {
     api({ "GET /api/projects": () => ({ body: [] }) });
     renderAt("/");
     const nav = await screen.findByRole("navigation", { name: "Painel" });
     expect(await within(nav).findByRole("link", { name: "Propostas" })).toHaveAttribute("href", "/propostas");
-  });
-
-  it("isn't there, nor its address, where proposals are off", async () => {
-    api({ "GET /api/me": () => ({ body: ME }), "GET /api/projects": () => ({ body: [] }) });
-    renderAt("/propostas");
-    expect(await screen.findByRole("heading", { name: "Página não encontrada" })).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Propostas" })).toBeNull();
   });
 
   it("lists open, accepted and declined proposals, each opening where it should", async () => {

@@ -87,8 +87,6 @@ const LIST = [
   }),
 ];
 
-const WITH_PROPOSALS = { ...ME, features: ["proposals"] }; // switched on for the office (A40)
-
 function api(drive: object = LOCAL, extra = {}) {
   return fakeApi({
     "GET /api/tenant": () => ({ body: TENANT }),
@@ -104,7 +102,6 @@ function api(drive: object = LOCAL, extra = {}) {
 /** "Nova proposta" (the Propostas tab): the form that still asks for everything. */
 async function openNewProposal(extra = {}) {
   const sent = api(LOCAL, {
-    "GET /api/me": () => ({ body: WITH_PROPOSALS }),
     "GET /api/proposals": () => ({ body: [] }),
     "POST /api/projects": () => ({ status: 201, body: project({ id: "9", name: "Casa do Lago", status: "proposal" }) }),
     ...extra,
@@ -703,7 +700,7 @@ describe("Novo projeto", () => {
   });
 
   it("offers only Novo projeto: proposals start in their own tab (A42)", async () => {
-    api(LOCAL, { "GET /api/me": () => ({ body: WITH_PROPOSALS }) });
+    api();
     renderAt("/");
     expect(await screen.findByRole("button", { name: "Novo projeto" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Nova proposta" })).toBeNull();

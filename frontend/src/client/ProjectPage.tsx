@@ -751,7 +751,7 @@ function Stage({
 }: {
   page: Page;
   index: number;
-  comments?: ReactNode; // its conversation (A49), while comments are on
+  comments?: ReactNode; // its conversation (A49)
   onShare?: () => void; // "Compartilhar arquivos" with this stage's files ticked
   open: boolean;
   onToggle: () => void;
@@ -1215,10 +1215,10 @@ export function ProjectPage({
   // sections', which the "+" card opens.
   const chooserId = (i: number, section: string | null) =>
     section === null ? `up-${i + 1}` : `up-${i + 1}-s${sections[i]!.indexOf(section)}`;
-  // The "+" card offers comparisons, a feature switched on per office (A40, A46).
-  // With it, the stage and its sections take dropped files themselves, in place
-  // of their drop areas.
-  const plusCard = (i: number) => canEdit && !unreadable(i) && (page.features ?? []).includes("before_after");
+  // The "+" card offers uploads and comparisons (A46). With it, the stage and its
+  // sections take dropped files themselves, in place of their drop areas; a stage
+  // that can't be read keeps its drop area.
+  const plusCard = (i: number) => canEdit && !unreadable(i);
   // The share panel: undefined while closed; null opened above the stages, or
   // the row of the stage it was opened from.
   const [shareFrom, setShareFrom] = useState<number | null | undefined>(undefined);
@@ -1495,7 +1495,7 @@ export function ProjectPage({
               }}
               onShare={canShare && !canEdit ? () => setShareFrom(i) : undefined}
               comments={
-                // Comments are switched on per office (A40, A49): null from the API while off.
+                // Its conversation (A49), once the stage's files have come.
                 filesFor(stageFiles, i + 1).files?.comments != null && (
                   <StageComments
                     slug={slug}

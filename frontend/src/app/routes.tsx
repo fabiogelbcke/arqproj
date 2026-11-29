@@ -20,7 +20,7 @@ import { PortfolioEntryPage } from "../portfolio/PortfolioEntryPage";
 import { PortfolioPage } from "../portfolio/PortfolioPage";
 import { ProposalPage } from "../proposals/ProposalPage";
 import { ProposalsPage } from "../proposals/ProposalsPage";
-import { useFeature, useMe, useTenant } from "../session/session";
+import { useMe, useTenant } from "../session/session";
 import { Toaster } from "../ui/Toast";
 import { UpdateBanner } from "../ui/UpdateBanner";
 import { usePageTitle, type TitleHandle } from "./pageTitle";
@@ -58,7 +58,7 @@ export const routes: RouteObject[] = [
         element: <SignedInLayout />,
         children: [
           { index: true, element: <ProjectsPage />, handle: title("nav.projects") },
-          { path: "propostas", element: <WithProposals />, handle: title("nav.proposals") },
+          { path: "propostas", element: <ProposalsPage />, handle: title("nav.proposals") },
           { path: "portfolio", element: <PortfolioPage />, handle: title("nav.portfolio") },
           { path: "portfolio/:entryId", element: <PortfolioEntryPage />, handle: title("nav.portfolio") },
           { path: "projetos/:projectId/proposta", element: <ProposalPage />, handle: title("proposal.generator.title") },
@@ -79,8 +79,3 @@ export const routes: RouteObject[] = [
     ],
   },
 ];
-
-/** The Propostas tab, where the office has proposals switched on (A40, A42). */
-function WithProposals() {
-  return useFeature("proposals") ? <ProposalsPage /> : <NotFoundPage />;
-}

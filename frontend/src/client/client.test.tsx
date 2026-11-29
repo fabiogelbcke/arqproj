@@ -1783,29 +1783,6 @@ describe("edit mode", () => {
       });
     }
 
-    it("on a touch screen, says to tap rather than drop files", async () => {
-      vi.stubGlobal("matchMedia", (query: string) => ({
-        matches: query === "(pointer: coarse)",
-        addEventListener: () => {},
-        removeEventListener: () => {},
-      }));
-      asEditor();
-      await startEditing();
-      const stage = screen.getByRole("region", { name: "Levantamento" });
-      expect(await within(stage).findByLabelText("Toque para escolher arquivos")).toBeInTheDocument();
-      expect(within(stage).queryByText(/Solte arquivos/)).toBeNull();
-    });
-
-    it("opens the file chooser from a click anywhere in a stage's drop area", async () => {
-      asEditor();
-      await startEditing();
-      const stage = screen.getByRole("region", { name: "Levantamento" });
-      const input = (await within(stage).findByLabelText("escolha no computador")) as HTMLInputElement;
-      const opened = vi.spyOn(input, "click");
-      await userEvent.click(within(stage).getByText("Solte arquivos aqui ou"));
-      expect(opened).toHaveBeenCalledTimes(1);
-    });
-
     it("sends a chosen file straight to the address the app opened, then lists again", async () => {
       const { sent } = asEditor({
         "POST /api/projects/p-1/stages/2/uploads": () => ({ body: { upload_url: "https://upload.example/s1" } }),
@@ -1813,7 +1790,7 @@ describe("edit mode", () => {
       await startEditing();
       const stage = screen.getByRole("region", { name: "Levantamento" });
       const file = new File(["%PDF"], "Corte.pdf", { type: "application/pdf" });
-      await userEvent.upload(await within(stage).findByLabelText("escolha no computador"), file);
+      await userEvent.upload(await within(stage).findByLabelText("Enviar arquivos para a etapa"), file);
       expect(await screen.findByText("Arquivo enviado.")).toBeInTheDocument();
       expect(sent.find((r) => r.method === "POST" && r.path.endsWith("/uploads"))?.body).toEqual({
         row_version: 4,
@@ -1850,7 +1827,7 @@ describe("edit mode", () => {
       await startEditing();
       const stage = screen.getByRole("region", { name: "Levantamento" });
       await userEvent.upload(
-        await within(stage).findByLabelText("escolha no computador"),
+        await within(stage).findByLabelText("Enviar arquivos para a etapa"),
         new File(["%PDF"], "Corte.pdf", { type: "application/pdf" }),
       );
       await waitFor(() => expect(finish).toBeDefined());
@@ -1872,7 +1849,7 @@ describe("edit mode", () => {
       await startEditing();
       const stage = screen.getByRole("region", { name: "Levantamento" });
       const files = Array.from({ length: 150 }, (_, i) => new File(["%PDF"], `Foto ${i + 1}.pdf`, { type: "application/pdf" }));
-      await userEvent.upload(await within(stage).findByLabelText("escolha no computador"), files);
+      await userEvent.upload(await within(stage).findByLabelText("Enviar arquivos para a etapa"), files);
       await waitFor(() => expect(FakeXhr.sent).toHaveLength(3));
       const checks = sent.filter((r) => r.path.endsWith("/uploads/check")).map((r) => (r.body as { names: string[] }).names);
       expect(checks.map((names) => names.length)).toEqual([100, 50]);
@@ -1897,7 +1874,7 @@ describe("edit mode", () => {
       await startEditing();
       const stage = screen.getByRole("region", { name: "Levantamento" });
       await userEvent.upload(
-        await within(stage).findByLabelText("escolha no computador"),
+        await within(stage).findByLabelText("Enviar arquivos para a etapa"),
         new File(["%PDF"], "Corte.pdf", { type: "application/pdf" }),
       );
       expect(await within(stage).findByRole("alert")).toHaveTextContent(
@@ -1917,7 +1894,7 @@ describe("edit mode", () => {
       const stage = screen.getByRole("region", { name: "Levantamento" });
       const big = new File(["x"], "Video.mp4", { type: "video/mp4" });
       Object.defineProperty(big, "size", { value: 101 * 1024 * 1024 });
-      await userEvent.upload(await within(stage).findByLabelText("escolha no computador"), big);
+      await userEvent.upload(await within(stage).findByLabelText("Enviar arquivos para a etapa"), big);
       expect(await within(stage).findByRole("alert")).toHaveTextContent("até 100 MB");
       expect(sent.some((r) => r.method === "POST")).toBe(false);
       expect(FakeXhr.sent).toEqual([]);
@@ -1941,7 +1918,7 @@ describe("edit mode", () => {
       await startEditing();
       const stage = screen.getByRole("region", { name: "Levantamento" });
       await userEvent.upload(
-        await within(stage).findByLabelText("escolha no computador"),
+        await within(stage).findByLabelText("Enviar arquivos para a etapa"),
         new File(["%PDF"], "Planta.pdf", { type: "application/pdf" }),
       );
       const question = await screen.findByRole("alertdialog", { name: "É uma nova versão?" });
@@ -1981,7 +1958,7 @@ describe("edit mode", () => {
       const stage = screen.getByRole("region", { name: "Levantamento" });
       const big = new File(["x"], "Planta.pdf", { type: "application/pdf" });
       Object.defineProperty(big, "size", { value: 101 * 1024 * 1024 });
-      await userEvent.upload(await within(stage).findByLabelText("escolha no computador"), big);
+      await userEvent.upload(await within(stage).findByLabelText("Enviar arquivos para a etapa"), big);
       expect(await within(stage).findByRole("alert")).toHaveTextContent("Envie arquivos de até 100 MB.");
       expect(sent.some((r) => r.path.endsWith("/uploads/check"))).toBe(false);
     });
@@ -2320,8 +2297,6 @@ describe("edit mode", () => {
       await startEditing();
       const stage = screen.getByRole("region", { name: "Levantamento" });
       await within(stage).findByRole("heading", { name: "Renders" });
-      const choosers = await within(stage).findAllByLabelText("escolha no computador");
-      const area = choosers.map((c) => c.closest(".drop")).find((d) => d && !d.classList.contains("drop--section"))!;
       for (const picture of document.querySelectorAll(".file__thumb img")) {
         expect(picture).toHaveAttribute("draggable", "false"); // a drag on it is the card's
       }
@@ -2331,18 +2306,16 @@ describe("edit mode", () => {
       fireEvent.dragStart(card("Planta.pdf").querySelector(".file__thumb") ?? card("Planta.pdf"), {
         dataTransfer: fromPage,
       });
-      for (const target of [stage, area]) {
-        fireEvent.dragOver(target, { dataTransfer: fromPage });
-        fireEvent.drop(target, { dataTransfer: fromPage });
-      }
+      fireEvent.dragOver(stage, { dataTransfer: fromPage });
+      fireEvent.drop(stage, { dataTransfer: fromPage });
       fireEvent.dragEnd(card("Planta.pdf"), { dataTransfer: fromPage });
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(sent.some((r) => r.path.endsWith("/uploads"))).toBe(false);
       // From the computer (no drag began on the page): uploaded as before.
       const fromComputer = Object.assign(dragData(), { files: [new File(["%PDF"], "Corte.pdf", { type: "application/pdf" })] });
       fromComputer.setData("Files", "");
-      fireEvent.dragOver(area, { dataTransfer: fromComputer });
-      fireEvent.drop(area, { dataTransfer: fromComputer });
+      fireEvent.dragOver(stage, { dataTransfer: fromComputer });
+      fireEvent.drop(stage, { dataTransfer: fromComputer });
       expect(await screen.findByText("Arquivo enviado.")).toBeInTheDocument();
       expect(sent.find((r) => r.path.endsWith("/uploads"))?.body).toMatchObject({ name: "Corte.pdf" });
     });
@@ -2416,7 +2389,7 @@ describe("edit mode", () => {
       expect(sent.some((r) => r.path.endsWith("/folders"))).toBe(false);
     });
 
-    it("shows an empty section only in edit mode, with a drop area that sends into it", async () => {
+    it("shows an empty section only in edit mode, with a chooser that sends into it", async () => {
       const { sent } = asEditor({
         "GET /api/pages/casa-jardim/files": () => ({ body: withSection() }),
         "POST /api/projects/p-1/stages/2/uploads/check": () => ({ body: { matches: [] } }),
@@ -2428,16 +2401,15 @@ describe("edit mode", () => {
       await startEditing();
       expect(await within(stage).findByRole("heading", { name: "Plantas" })).toBeInTheDocument();
       expect(within(stage).getByText(/Nenhum arquivo nesta seção ainda/)).toBeInTheDocument();
-      // Each section is a box with its drop area inside; the stage's own drop area comes last.
+      // Each section is a box with its chooser inside; the stage's own comes last.
       await waitFor(() => expect(document.getElementById("up-2")).not.toBeNull()); // loads on its own
-      const ownDrop = document.getElementById("up-2")!; // the stage's own drop area
+      const ownDrop = document.getElementById("up-2")!; // the stage's own chooser
       const heading = within(stage).getByRole("heading", { name: "Plantas" });
       expect(ownDrop.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
       const box = heading.closest("details")!;
       expect(box).toHaveAttribute("open"); // open at first, folds from its title
       expect(box).toContainElement(within(stage).getByLabelText("Enviar arquivos para a seção Plantas"));
       expect(box).not.toContainElement(ownDrop);
-      expect(within(box).getByText(/Os arquivos entram na seção “Plantas”/)).toBeInTheDocument();
       await userEvent.upload(
         within(stage).getByLabelText("Enviar arquivos para a seção Plantas"),
         new File(["%PDF"], "Corte.pdf", { type: "application/pdf" }),
@@ -2498,7 +2470,7 @@ describe("edit mode", () => {
     it("shows neither to someone viewing as the client", async () => {
       asEditor();
       await screen.findByRole("button", { name: "Abrir Planta.pdf" });
-      expect(screen.queryByLabelText("escolha no computador")).toBeNull();
+      expect(screen.queryByLabelText("Enviar arquivos para a etapa")).toBeNull();
       expect(screen.queryByRole("button", { name: "Ações para Planta.pdf" })).toBeNull();
     });
   });

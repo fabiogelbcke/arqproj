@@ -20,17 +20,9 @@ office_owner = test_office.owner  # fixtures
 
 
 @pytest.fixture
-async def owner(office_owner, db_session):
-    """Alinea's owner, with proposals switched on for the office (A40)."""
-    await switch_on(db_session)
+async def owner(office_owner):
+    """Alinea's owner."""
     return office_owner
-
-
-async def switch_on(db, slug="alinea"):
-    await db.execute(
-        text("UPDATE tenants SET features = features || '{proposals}' WHERE slug = :s"),
-        {"s": slug},
-    )
 
 
 pytestmark = pytest.mark.anyio
@@ -534,68 +526,24 @@ async def test_another_offices_staff_never_reach_a_proposal(client, db_session, 
     norte = await sign_in_as(
         client, db_session, "dona@norte.example", Role.OWNER, host=NORTE, slug="norte"
     )
-    await switch_on(db_session, "norte")  # refused for its isolation, not its switch
     for path in ("proposal", "proposals/1/pdf"):
         response = await client.get(f"/api/projects/{found['id']}/{path}", headers=norte)
         assert response.status_code == 404, path
     assert (await save(client, norte, found["id"])).status_code == 404
 
 
-async def test_an_office_without_the_feature_makes_no_proposals(client, db_session, office_owner):
-    """Off by default (A40): creation refuses "Nova proposta", the generator and
-    the office's presets answer `feature_off`; the client page still shows what
-    was made while it was on."""
-    refused = await create(client, office_owner, proposal=True)
-    assert (refused.status_code, refused.json()["error"]) == (409, "feature_off")
-    found = await casa_jardim(client)
-    for method, path, body in (
-        ("GET", f"/api/projects/{found['id']}/proposal", None),
-        ("POST", f"/api/projects/{found['id']}/proposals", content()),
-        ("POST", f"/api/projects/{found['id']}/accept-proposal", {"row_version": 1}),
-        ("PUT", "/api/proposal-presets", {"services": []}),
-        ("PATCH", "/api/proposal-defaults", {"intro": "Olá."}),
-    ):
-        answer = await client.request(method, path, json=body, headers=office_owner)
-        assert (answer.status_code, answer.json()["error"]) == (409, "feature_off"), path
-
-    await switch_on(db_session)
-    await make_proposal(db_session)
-    assert (await save(client, office_owner, found["id"])).status_code == 201
-    assert (await accept(client, office_owner, found["id"])).status_code == 200
-    await db_session.execute(text("UPDATE tenants SET features = '{}'"))
-    page = (await client.get("/api/pages/casa-jardim", headers=ALINEA)).json()
-    assert page["proposal_url"]  # a link already sent keeps working
-
-
-async def test_without_the_feature_the_office_api_leaves_out_what_proposals_print(
-    client, db_session, office_owner
-):
-    await switch_on(db_session)
-    await client.patch("/api/office", json={"city": "Joinville"}, headers=office_owner)
-    await db_session.execute(text("UPDATE tenants SET features = '{}'"))
-    office = (await client.get("/api/office", headers=office_owner)).json()
-    assert office["city"] == ""  # kept, but not shown while switched off
-    refused = await client.patch("/api/office", json={"city": "Blumenau"}, headers=office_owner)
-    assert (refused.status_code, refused.json()["error"]) == (409, "feature_off")
-    renamed = await client.patch("/api/office", json={"name": "Alinea"}, headers=office_owner)
-    assert renamed.status_code == 200  # the rest of the office's settings as before
-    await switch_on(db_session)
-    office = (await client.get("/api/office", headers=office_owner)).json()
-    assert office["city"] == "Joinville"
-
-
 async def test_the_page_knows_the_office_features(client, db_session, office_owner):
-    """The staff bar's "Proposta" needs `proposals`; a client's page shows its
-    office's features too (the cover band), so anyone's page carries them."""
+    """A client's page shows its office's features (the cover band), so anyone's
+    page carries them; a feature every office now has (`proposals`), still named
+    in the office's row, is ignored (A40)."""
     await casa_jardim(client)
     page = (await client.get("/api/pages/casa-jardim", headers=office_owner)).json()
     assert page["features"] == []
-    await switch_on(db_session)
     await db_session.execute(
-        text("UPDATE tenants SET features = features || '{cover_band}' WHERE slug = 'alinea'")
+        text("UPDATE tenants SET features = '{proposals,cover_band}' WHERE slug = 'alinea'")
     )
     page = (await client.get("/api/pages/casa-jardim", headers=office_owner)).json()
-    assert page["features"] == ["cover_band", "proposals"]
+    assert page["features"] == ["cover_band"]
     assert "features" not in page["staff"]  # the page's, not the staff view's
 
 
@@ -728,7 +676,6 @@ async def test_an_offices_presets_and_defaults_are_its_own(client, db_session, o
     norte = await sign_in_as(
         client, db_session, "dona@norte.example", Role.OWNER, host=NORTE, slug="norte"
     )
-    await switch_on(db_session, "norte")  # refused for its isolation, not its switch
     norte_project = (await client.get("/api/projects", headers=NORTE)).json()[0]
     start = (
         await client.get(f"/api/projects/{norte_project['id']}/proposal", headers=norte)
