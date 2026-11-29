@@ -180,6 +180,28 @@ describe("the client page", () => {
     expect(sent.find((r) => r.path.endsWith("/whatsapp"))?.body).toEqual({ phone: "+5511987654321" });
   });
 
+  it("on a phone, folds the sign-up box until its title is tapped, every visit", async () => {
+    phoneViewport();
+    at("/casa-jardim", { "GET /api/pages/casa-jardim": () => ({ body: { ...PAGE, whatsapp: true } }) });
+    const box = await screen.findByRole("region", { name: "Receber atualizações" });
+    const title = within(box).getByRole("button", { name: "Receber atualizações" });
+    expect(title).toHaveAttribute("aria-expanded", "false");
+    expect(within(box).getByLabelText("Seu WhatsApp")).not.toBeVisible();
+    await userEvent.click(title);
+    expect(title).toHaveAttribute("aria-expanded", "true");
+    expect(within(box).getByRole("radio", { name: "WhatsApp" })).toBeVisible();
+    expect(within(box).getByLabelText("Seu WhatsApp")).toBeVisible();
+    await userEvent.click(title);
+    expect(within(box).getByLabelText("Seu WhatsApp")).not.toBeVisible();
+  });
+
+  it("on a larger screen, the sign-up box is simply open", async () => {
+    at("/casa-jardim", { "GET /api/pages/casa-jardim": () => ({ body: { ...PAGE, whatsapp: true } }) });
+    const box = await screen.findByRole("region", { name: "Receber atualizações" });
+    expect(within(box).queryByRole("button", { name: "Receber atualizações" })).toBeNull();
+    expect(within(box).getByLabelText("Seu WhatsApp")).toBeVisible();
+  });
+
   it("offers no WhatsApp sign-up where the office doesn't have it", async () => {
     at("/casa-jardim", { "GET /api/pages/casa-jardim": () => ({ body: PAGE }) });
     const box = await screen.findByRole("region", { name: "Receber atualizações" });

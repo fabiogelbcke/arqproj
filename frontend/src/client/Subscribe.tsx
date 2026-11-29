@@ -3,8 +3,10 @@
 // 29 Nov 2026: it's what clients use most). Each is signed up at once: the
 // address gets a welcome email with a link to stop them, the number a welcome
 // message saying how (SAIR). The WhatsApp intro names Unio and WhatsApp: what
-// the client is agreeing to, and from whom (Meta's opt-in rules). Both forms stay mounted while the switch hides one,
-// so what was typed in either survives a change of mind.
+// the client is agreeing to, and from whom (Meta's opt-in rules). Both forms
+// stay mounted while the switch hides one, so what was typed in either survives
+// a change of mind. On a phone the box starts folded, every visit (Fabio, 29 Nov
+// 2026): it sits between the meeting and the files there.
 import { useId, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -15,38 +17,79 @@ import { ChipGroup } from "../ui/ChipGroup";
 import { emailSuggestion, isEmail, tidyEmail } from "../ui/email";
 import { PendingContent } from "../ui/PendingContent";
 import { formatPhone, parsePhone } from "../ui/phone";
+import { useNarrow } from "./narrow";
 
 type Channel = "whatsapp" | "email";
 
-export function Subscribe({ slug, whatsapp = false }: { slug: string; whatsapp?: boolean }) {
+export function Subscribe({
+  slug,
+  whatsapp = false,
+}: {
+  slug: string;
+  whatsapp?: boolean;
+}) {
   const { t } = useTranslation();
   const id = useId();
-  const [channel, setChannel] = useState<Channel>(whatsapp ? "whatsapp" : "email");
+  const [channel, setChannel] = useState<Channel>(
+    whatsapp ? "whatsapp" : "email",
+  );
+  const narrow = useNarrow();
+  const [opened, setOpened] = useState(false);
+  const open = !narrow || opened;
   return (
     <section className="client-subscribe" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`}>{t("subscribe.title")}</h2>
-      {whatsapp && (
-        <ChipGroup
-          label={t("subscribe.channel")}
-          segmented
-          className="client-subscribe__channel"
-          value={channel}
-          onChange={(value) => setChannel(value as Channel)}
-          chips={[
-            { id: "whatsapp", label: t("subscribe.byWhatsApp") },
-            { id: "email", label: t("subscribe.byEmail") },
-          ]}
-        />
-      )}
-      {whatsapp && <WhatsAppForm slug={slug} hidden={channel !== "whatsapp"} />}
-      <EmailForm slug={slug} hidden={channel !== "email"} />
+      <h2 id={`${id}-title`}>
+        {narrow ? (
+          <button
+            type="button"
+            className="client-subscribe__toggle"
+            aria-expanded={open}
+            aria-controls={`${id}-body`}
+            onClick={() => setOpened(!opened)}
+          >
+            {t("subscribe.title")}
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              aria-hidden="true"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+        ) : (
+          t("subscribe.title")
+        )}
+      </h2>
+      <div id={`${id}-body`} hidden={!open}>
+        {whatsapp && (
+          <ChipGroup
+            label={t("subscribe.channel")}
+            segmented
+            className="client-subscribe__channel"
+            value={channel}
+            onChange={(value) => setChannel(value as Channel)}
+            chips={[
+              { id: "whatsapp", label: t("subscribe.byWhatsApp") },
+              { id: "email", label: t("subscribe.byEmail") },
+            ]}
+          />
+        )}
+        {whatsapp && (
+          <WhatsAppForm slug={slug} hidden={channel !== "whatsapp"} />
+        )}
+        <EmailForm slug={slug} hidden={channel !== "email"} />
+      </div>
     </section>
   );
 }
 
 function failed(t: TFunction, failure: unknown): string {
   const code = failure instanceof ApiError ? failure.code : "unexpected";
-  return code === "project_archived" ? t("subscribe.archived") : t(`errors.${code}`, { defaultValue: t("errors.unexpected") });
+  return code === "project_archived"
+    ? t("subscribe.archived")
+    : t(`errors.${code}`, { defaultValue: t("errors.unexpected") });
 }
 
 function EmailForm({ slug, hidden }: { slug: string; hidden: boolean }) {
@@ -66,7 +109,12 @@ function EmailForm({ slug, hidden }: { slug: string; hidden: boolean }) {
     setState("sending");
     const address = tidy;
     try {
-      await call(api.POST("/api/pages/{slug}/subscribe", { params: { path: { slug } }, body: { email: address } }));
+      await call(
+        api.POST("/api/pages/{slug}/subscribe", {
+          params: { path: { slug } },
+          body: { email: address },
+        }),
+      );
       setSent(address);
       setState("sent");
     } catch (failure) {
@@ -108,7 +156,9 @@ function EmailForm({ slug, hidden }: { slug: string; hidden: boolean }) {
           disabled={state === "sending" || !tidy}
           aria-busy={state === "sending" || undefined}
         >
-          <PendingContent pending={state === "sending"}>{t("subscribe.submit")}</PendingContent>
+          <PendingContent pending={state === "sending"}>
+            {t("subscribe.submit")}
+          </PendingContent>
         </button>
       </form>
       {suggestion && (
@@ -121,7 +171,11 @@ function EmailForm({ slug, hidden }: { slug: string; hidden: boolean }) {
         </p>
       )}
       {problem && (
-        <p id={`${id}-problem`} className="client-subscribe__problem" role="alert">
+        <p
+          id={`${id}-problem`}
+          className="client-subscribe__problem"
+          role="alert"
+        >
           {problem}
         </p>
       )}
@@ -144,7 +198,12 @@ function WhatsAppForm({ slug, hidden }: { slug: string; hidden: boolean }) {
     setProblem(null);
     setState("sending");
     try {
-      await call(api.POST("/api/pages/{slug}/whatsapp", { params: { path: { slug } }, body: { phone: `+${phone}` } }));
+      await call(
+        api.POST("/api/pages/{slug}/whatsapp", {
+          params: { path: { slug } },
+          body: { phone: `+${phone}` },
+        }),
+      );
       setSent(phone);
       setState("sent");
     } catch (failure) {
@@ -184,11 +243,17 @@ function WhatsAppForm({ slug, hidden }: { slug: string; hidden: boolean }) {
           disabled={state === "sending" || !typed.trim()}
           aria-busy={state === "sending" || undefined}
         >
-          <PendingContent pending={state === "sending"}>{t("subscribe.submit")}</PendingContent>
+          <PendingContent pending={state === "sending"}>
+            {t("subscribe.submit")}
+          </PendingContent>
         </button>
       </form>
       {problem && (
-        <p id={`${id}-problem`} className="client-subscribe__problem" role="alert">
+        <p
+          id={`${id}-problem`}
+          className="client-subscribe__problem"
+          role="alert"
+        >
           {problem}
         </p>
       )}

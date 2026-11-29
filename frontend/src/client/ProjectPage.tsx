@@ -19,6 +19,7 @@ import { useBalancedColumns } from "./balance";
 import { dropTarget, placeId, startDrag, type DraggedFile, type DropPlace } from "./fileDrag";
 import { CommentIcon, CommentListsProvider, StageComments, fileThread, useCommentList } from "./Comments";
 import { Subscribe } from "./Subscribe";
+import { useNarrow } from "./narrow";
 import { UpdatesBell } from "./Updates";
 import type { StageEditParts } from "./StageEditing";
 import {
@@ -429,19 +430,6 @@ function toggled(set: ReadonlySet<number>, index: number): ReadonlySet<number> {
 
 function countFiles(files: StageFiles | undefined): number {
   return files?.groups.reduce((sum, group) => sum + group.files.length, 0) ?? 0;
-}
-
-function useNarrow(): boolean {
-  const query = "(max-width: 760px)";
-  const [narrow, setNarrow] = useState(() => window.matchMedia?.(query).matches ?? false);
-  useEffect(() => {
-    const list = window.matchMedia?.(query);
-    if (!list) return;
-    const change = () => setNarrow(list.matches);
-    list.addEventListener("change", change);
-    return () => list.removeEventListener("change", change);
-  }, []);
-  return narrow;
 }
 
 /** Three joined dots: sharing. */
