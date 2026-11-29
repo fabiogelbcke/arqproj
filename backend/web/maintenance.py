@@ -83,7 +83,7 @@ async def maintenance(request: Request) -> Response:
     for tenant_id, sent in report.reminders_by_tenant.items() if client is not None else ():
         # Meeting reminders (A48), paid per email and per WhatsApp message: per office.
         client.capture(
-            "meeting_reminders_sent",
+            AnalyticsEvent.MEETING_REMINDERS_SENT,
             distinct_id=f"tenant:{tenant_id}",
             properties={
                 "$process_person_profile": False,

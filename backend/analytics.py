@@ -101,6 +101,7 @@ class AnalyticsEvent(StrEnum):
     # Personless counts: bytes sent, update emails per office.
     FILE_TRANSFER = "file_transfer"
     UPDATE_EMAILS_SENT = "update_emails_sent"
+    MEETING_REMINDERS_SENT = "meeting_reminders_sent"  # A48: emails and WhatsApp, per office
 
 
 class SignInMethod(StrEnum):
