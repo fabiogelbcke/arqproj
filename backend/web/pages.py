@@ -177,8 +177,7 @@ class PageOut(BaseModel):
     # The project's id: analytics names a project by it, never by its name or address (A39).
     id: uuid.UUID
     # The office's switched-on features (A40) that change what the page shows, to
-    # anyone: `cover_band` (the opening on a band made from the cover); the staff
-    # bar's "Proposta" needs `proposals`.
+    # anyone: `cover_band` (the opening on a band made from the cover).
     features: list[Feature] = []
     office: OfficeOut
     locale: Locale

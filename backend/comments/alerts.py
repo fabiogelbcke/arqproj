@@ -96,10 +96,6 @@ async def deliver(
     if not pending:
         return 0
     features = known_features((await db.get(Tenant, project.tenant_id)).features)
-    if Feature.COMMENTS not in features:
-        for comment in pending:  # switched off meanwhile: never news later
-            comment.staff_notified_at = now
-        return 0
     if batch is not None and now - pending[0].alert_tried_at >= GIVE_UP:
         # Not sent again: Resend forgets its keys after a day, so an address that
         # got it already would get it twice.

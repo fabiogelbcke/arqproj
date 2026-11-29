@@ -19,6 +19,32 @@ a new entry too.
 
 ---
 
+## 2026-11-29 — A42, A46, A49: proposals, before-and-after and comments for every office
+
+**Was:** each was behind its own feature (A40), off until the operator dashboard
+switched it on for an office. Without `proposals` there was no Propostas tab, no
+proposal buttons on the proposal page and no "Dados para propostas", and the
+proposal API answered `feature_off`. Without `before_after` a comparison's two
+images were plain files, a stage kept its drop areas and had no "+" card, the
+portfolio had no "Antes e depois", and a portfolio pair already made showed as
+two photos. Without `comments` nothing of them showed, the API refused them, and
+a public page's list of files was kept in the browser for two minutes (A10).
+
+**Now:** every office has all three; nothing to switch on. The `Feature` enum
+loses `proposals`, `before_after` and `comments`, and the operator dashboard's
+"Funções em teste" lists only the ones left. What the "on" state did is what
+every office gets: the "+" card in place of the drop areas (a stage whose folder
+can't be read keeps its drop area), and a page's list of files, which carries
+its comments, never kept in the browser, so a file added in Drive shows at once
+for everyone (A10). A tenant row still naming one of the three is ignored, as
+A40 says, so no migration.
+
+**Why:** Fabio, 29 Nov 2026 ("we might be ready to remove some things from behind
+feature flags"), chose these three to come out from behind their flags.
+`project_members`, `cover_band` and `whatsapp_updates` stay behind theirs.
+
+---
+
 ## 2026-11-29 — A47: the sign-up box folds on phones; "Inscrever-se"; no "do Unio"
 
 **Was:** the "Receber atualizações" box was always open; its button said
@@ -36,6 +62,8 @@ the files; "Assinar" can read as a paid subscription; and clients know the
 office, not Unio, so the name confused more than it explained. Accepted: the
 sign-up no longer names the sender; "pelo WhatsApp" stays, and the welcome
 message that follows at once names the project and the office.
+
+---
 
 ## 2026-11-29 — A47: one "Receber atualizações" box, WhatsApp first
 

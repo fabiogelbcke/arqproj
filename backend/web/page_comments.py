@@ -35,22 +35,13 @@ from backend.notifications.models import EventKind
 from backend.projects.enums import ProjectStatus
 from backend.projects.models import Project, ProjectStage
 from backend.security import keys
-from backend.tenancy.models import Feature
-from backend.tenancy.resolve import CurrentTenant, current_tenant
 from backend.web import attempts
 from backend.web.auth import CurrentStaff, _check_csrf, optional_staff
 from backend.web.errors import ApiError, ErrorCode, documented
 from backend.web.page_files import CommentOut, _item_at, comment_out
 from backend.web.pages import _readable
 
-
-def _switched_on(tenant: CurrentTenant = Depends(current_tenant)) -> None:
-    """Comments are a feature switched on per office (A40, A49)."""
-    if not tenant.has(Feature.COMMENTS):
-        raise ApiError(409, ErrorCode.FEATURE_OFF)
-
-
-router = APIRouter(dependencies=[Depends(_switched_on)])
+router = APIRouter()
 
 # A client's device: this many comments a minute at most. Kept in this server's
 # memory, as the page's password tries are (attempts): proportional to the risk.

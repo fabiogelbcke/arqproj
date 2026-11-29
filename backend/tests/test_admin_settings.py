@@ -4,7 +4,7 @@ edited live, hidden rather than deleted, every change audited."""
 import pytest
 from sqlalchemy import text
 
-from backend.tests import test_admin, test_office, test_operator_actions, test_proposals
+from backend.tests import test_admin, test_office, test_operator_actions
 from backend.tests.test_office import ALINEA
 from backend.tests.test_projects_api import create
 
@@ -44,8 +44,7 @@ def type_body(found_type: dict, **changes) -> dict:
 
 
 async def new_proposal(client, headers, db_session, **changes) -> list[dict]:
-    """A new proposal's first services (A42), proposals switched on for Alinea."""
-    await test_proposals.switch_on(db_session)
+    """A new proposal's first services (A42)."""
     created = await create(client, headers, stages=[], proposal=True, **changes)
     assert created.status_code == 201, created.text
     found = await client.get(f"/api/projects/{created.json()['id']}/proposal", headers=headers)

@@ -430,7 +430,7 @@ export function FilePreview({
           WhatsApp
         </a>
       </div>
-      {/* Its conversation (A49), while comments are switched on: null from the API while off. */}
+      {/* Its conversation (A49): an older version or a comparison's "after" side has none of its own. */}
       {file.comments != null && (
         <div className="file-preview__comments">
           <h3>{t("comments.title")}</h3>

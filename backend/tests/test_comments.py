@@ -28,17 +28,9 @@ PDF = b"%PDF-1.4"
 JPEG = b"\xff\xd8\xff\xe0 jpeg"
 
 
-async def switch(db, feature: str, on: bool):
-    change = (
-        f"array_append(features, '{feature}')" if on else f"array_remove(features, '{feature}')"
-    )
-    await db.execute(text(f"UPDATE tenants SET features = {change} WHERE slug = 'alinea'"))
-
-
 @pytest.fixture(autouse=True)
-async def switched_on(owner, db_session):
-    """Comments are a feature switched on per office (A40): on for these tests."""
-    await switch(db_session, "comments", on=True)
+async def no_comments_counted(owner):
+    """Each test starts with no device's comments counted against its minute."""
     page_comments._posted.clear()
     yield
     page_comments._posted.clear()
@@ -192,22 +184,10 @@ async def test_signed_in_staff_must_send_the_csrf_token(client, owner, folders):
     assert response.status_code == 403
 
 
-# -- switched off --------------------------------------------------------------------------
+# -- the listing ---------------------------------------------------------------------------
 
 
-async def test_switched_off_nothing_shows_and_nothing_is_taken(
-    client, visitor, db_session, owner, folders
-):
-    await said(visitor, "Olá", position=1, name="Maria")
-    await switch(db_session, "comments", on=False)
-    found = await listing(visitor)
-    assert found["stages"][0]["comments"] is None
-    assert all(f["comments"] is None for g in found["stages"][0]["groups"] for f in g["files"])
-    refused = await post(visitor, body="Olá", position=1, name="Maria")
-    assert (refused.status_code, refused.json()["error"]) == (409, "feature_off")
-
-
-async def test_with_comments_on_the_listing_is_never_kept_by_the_browser(visitor, owner, folders):
+async def test_the_listing_is_never_kept_by_the_browser(visitor, owner, folders):
     response = await visitor.get("/api/pages/casa-jardim/files", headers=ALINEA)
     assert response.headers["cache-control"] == "private, no-store"
 
@@ -247,8 +227,7 @@ async def test_a_hidden_file_takes_its_comments_off_the_page(visitor, owner, fol
     assert found["stages"][0]["comments"] == []  # nor do they move to the stage
 
 
-async def test_a_comparisons_two_images_are_one_conversation(visitor, db_session, owner, folders):
-    await switch(db_session, "before_after", on=True)
+async def test_a_comparisons_two_images_are_one_conversation(visitor, owner, folders):
     for name in ("Cozinha (antes).jpg", "Cozinha (depois).jpg"):
         (folders / "01 - Briefing" / name).write_bytes(JPEG)
     found = await card(visitor, "Cozinha")
@@ -356,14 +335,6 @@ async def test_the_offices_comments_are_one_update_per_stage_or_file(client, own
     ]
 
 
-async def test_switched_off_the_offices_comments_leave_the_updates(
-    client, db_session, owner, folders
-):
-    await said(client, "Primeiro", owner, position=1)
-    await switch(db_session, "comments", on=False)
-    assert (await listing(client))["updates"] == []
-
-
 # -- emails ---------------------------------------------------------------------------------
 
 
@@ -408,7 +379,9 @@ async def test_comments_that_keep_coming_go_after_half_an_hour(
 async def test_with_a_project_team_only_its_members_are_emailed(
     app, client, visitor, db_session, owner, folders
 ):
-    await switch(db_session, "project_members", on=True)
+    await db_session.execute(
+        text("UPDATE tenants SET features = '{project_members}' WHERE slug = 'alinea'")
+    )
     await sign_in_as(client, db_session, "bruno@alinea.example", Role.MEMBER)
     await db_session.execute(
         text(
@@ -479,19 +452,13 @@ async def test_a_comment_just_before_archiving_still_reaches_staff(
     assert [e.to for e in outbox.sent] == [STAFF]
 
 
-async def test_removed_or_switched_off_comments_never_email(
-    app, client, visitor, db_session, owner, folders
-):
+async def test_removed_comments_never_email(app, client, visitor, db_session, owner, folders):
     outbox = Outbox()
     shown = await said(visitor, "Spam", position=1, name="Maria")
     await client.delete(f"/api/pages/casa-jardim/comments/{shown['id']}", headers=owner)
-    await said(visitor, "Olá", position=1, name="Maria")
-    await switch(db_session, "comments", on=False)
     await age_comments(db_session, 6)
     await run_with(app, outbox)
-    await switch(db_session, "comments", on=True)
-    await run_with(app, outbox)
-    assert outbox.sent == []  # off when due: not news later either
+    assert outbox.sent == []
 
 
 async def test_the_offices_comments_reach_the_clients_update_email(

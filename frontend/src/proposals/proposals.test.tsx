@@ -226,7 +226,6 @@ describe("a project's page while it is a proposal", () => {
   it("lets staff change the proposal or mark it accepted, after asking", async () => {
     const staffPage = {
       ...PAGE,
-      features: ["proposals" as const],
       staff: {
         project_id: "p-1",
         status: "proposal" as const,
@@ -272,7 +271,6 @@ describe("a project's page while it is a proposal", () => {
   it("lets staff mark the proposal declined, after asking", async () => {
     const staffPage = {
       ...PAGE,
-      features: ["proposals" as const],
       staff: {
         project_id: "p-1",
         status: "proposal" as const,
@@ -303,32 +301,6 @@ describe("a project's page while it is a proposal", () => {
       row_version: 7,
     });
   });
-
-  it("offers staff neither when proposals are switched off, though the page still shows it (A40)", async () => {
-    const staffPage = {
-      ...PAGE,
-      features: [],
-      staff: {
-        project_id: "p-1",
-        status: "proposal" as const,
-        row_version: 7,
-        recipients: [],
-      },
-    };
-    client(staffPage, { "GET /api/me": () => ({ body: ME }) });
-    const bar = await screen.findByRole("navigation", {
-      name: "Ferramentas do escritório",
-    });
-    expect(
-      within(bar).queryByRole("link", { name: "Editar proposta" }),
-    ).toBeNull();
-    expect(
-      within(bar).queryByRole("button", { name: "Proposta aceita" }),
-    ).toBeNull();
-    expect(
-      screen.getAllByRole("link", { name: /Baixar proposta em PDF/ }).length,
-    ).toBeGreaterThan(0);
-  });
 });
 
 describe("an accepted proposal", () => {
@@ -354,7 +326,7 @@ describe("an accepted proposal", () => {
       row_version: 7,
       recipients: [],
     };
-    client({ ...PAGE, features: ["proposals" as const], in_proposal: false, proposal: null, staff });
+    client({ ...PAGE, in_proposal: false, proposal: null, staff });
     const bar = await screen.findByRole("navigation", {
       name: "Ferramentas do escritório",
     });

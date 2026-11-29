@@ -56,8 +56,7 @@ from backend.projects.models import Meeting, Project, ProjectSlug, ProjectStage
 from backend.security import keys
 from backend.settings import Settings
 from backend.storage.models import StorageConnection
-from backend.tenancy.models import Feature, Locale, Tenant
-from backend.tenancy.resolve import known_features
+from backend.tenancy.models import Locale
 from backend.web.page_files import _in_project, stage_groups
 from backend.web.page_stages import _title
 
@@ -283,21 +282,19 @@ async def summarize(
     events: list[ProjectEvent],
     office: Office,
     now: datetime,
-    comments: bool = False,
 ) -> Summary:
     """What the email says, as things are now (section 14: a file taken down
     meanwhile is left out; several meeting changes read as the latest): each
     stage's changes, in general terms ("3 arquivos enviados", no file names:
     Fabio, 26 Oct 2026), then the project and the meeting. The office's comments
-    (A49) count under the stage they are on, or their file is in now, while
-    comments are switched on."""
+    (A49) count under the stage they are on, or their file is in now."""
     locale = office.locale
     summary = Summary()
     changes: dict[int, list[str]] = {}  # by stage position
     counts: dict[int, int] = {}
     progress: dict[int, str] = {}
     files = [e for e in events if e.kind is EventKind.FILE_PUBLISHED]
-    said = [e for e in events if e.kind is EventKind.OFFICE_COMMENTED] if comments else []
+    said = [e for e in events if e.kind is EventKind.OFFICE_COMMENTED]
     if said:
         # Only comments still shown: one removed since is no news.
         shown = await office_said(db, project.id)
@@ -498,9 +495,7 @@ async def deliver(
     connection = await db.scalar(select(StorageConnection))
     if connection is not None and connection.disconnected:
         raise Wait("the office disconnected Drive: its pages are offline")
-    tenant = await db.get(Tenant, project.tenant_id)
-    comments = Feature.COMMENTS in known_features(tenant.features)
-    summary = await summarize(db, storage, project, events, office, now, comments)  # may Wait
+    summary = await summarize(db, storage, project, events, office, now)  # may Wait
     allowed = await subscribed(db, settings, office, project)
     # No WhatsApp sender (not set up): no messages are started that can't go.
     phones = await whatsapp_updates.receivers(db, settings, office, project) if whatsapp else set()

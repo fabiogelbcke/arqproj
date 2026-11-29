@@ -11,7 +11,6 @@ import { useTranslation } from "react-i18next";
 import { NavLink } from "react-router";
 
 import { EXAMPLE_SLUG } from "../client/example/address";
-import { useFeature } from "../session/session";
 import { CloseButton } from "../ui/CloseButton";
 import { ErrorNotice } from "../ui/ErrorNotice";
 import { useTheme } from "../ui/theme";
@@ -36,7 +35,6 @@ export function MobileMenu({
   account?: boolean; // "Minha conta"; not in a support session (A43)
 }) {
   const { t } = useTranslation();
-  const proposals = useFeature("proposals"); // their own tab (A40, A42)
   const [theme, setTheme] = useTheme();
   const [helpOpen, setHelpOpen] = useState(false);
   return (
@@ -62,11 +60,9 @@ export function MobileMenu({
                   <NavLink to="/" end onClick={close}>
                     {t("nav.projects")}
                   </NavLink>
-                  {proposals && (
-                    <NavLink to="/propostas" onClick={close}>
-                      {t("nav.proposals")}
-                    </NavLink>
-                  )}
+                  <NavLink to="/propostas" onClick={close}>
+                    {t("nav.proposals")}
+                  </NavLink>
                   <NavLink to="/portfolio" onClick={close}>
                     {t("nav.portfolio")}
                   </NavLink>

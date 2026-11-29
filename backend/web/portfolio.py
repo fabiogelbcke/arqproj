@@ -391,7 +391,6 @@ def _label(labels: dict[str, str], locale: Locale) -> str:
 
 async def _out(db: AsyncSession, tenant: CurrentTenant) -> PortfolioOut:
     locale = tenant.locale
-    compare = tenant.has(Feature.BEFORE_AFTER)  # switched off (A40): no comparisons shown
     found = await db.scalar(select(Portfolio))
     works = await entries_with_photos(db)
     videos = await videos_by_entry(db)
@@ -440,34 +439,29 @@ async def _out(db: AsyncSession, tenant: CurrentTenant) -> PortfolioOut:
                 ],
                 project_id=entry.project_id,
                 project_name=names.get(entry.project_id),
-                photos=[_photo_out(photo, compare) for photo in photos],
+                photos=[_photo_out(photo) for photo in photos],
             )
             for entry, photos in works
         ],
     )
 
 
-def _photo_out(photo: PortfolioPhoto, compare: bool) -> PhotoOut:
+def _photo_out(photo: PortfolioPhoto) -> PhotoOut:
     comparison = (
         PhotoComparisonOut(
             after=photo.compare_photo_id,
             before_label=photo.before_label,
             after_label=photo.after_label,
         )
-        if compare and photo.compare_photo_id
+        if photo.compare_photo_id
         else None
     )
     return PhotoOut(id=photo.id, url=photo_url(photo), comparison=comparison)
 
 
-def compared(
-    photos: list[PortfolioPhoto], compare: bool = True
-) -> tuple[list[PortfolioPhoto], dict]:
+def compared(photos: list[PortfolioPhoto]) -> tuple[list[PortfolioPhoto], dict]:
     """A work's photos as its page shows them (A46): each "after" photo left out,
-    shown with its "before" one; with each "before" photo's id, its "after".
-    Switched off (A40, `compare` false), every photo shows on its own."""
-    if not compare:
-        return photos, {}
+    shown with its "before" one; with each "before" photo's id, its "after"."""
     by_id = {photo.id: photo for photo in photos}
     pairs = {
         photo.id: by_id[photo.compare_photo_id]
@@ -1267,8 +1261,6 @@ async def compare_photo(
     """ "Antes e depois": this photo, the "before", with another of the work's
     photos, the "after", on one slider (A46). Each photo is in one comparison at
     most, as one side; asking again with another photo or labels changes it."""
-    if not tenant.has(Feature.BEFORE_AFTER):
-        raise ApiError(409, ErrorCode.FEATURE_OFF)
     await _portfolio(db)  # locked: two staff pairing the same photos wait in turn
     photo = await db.scalar(select(PortfolioPhoto).where(PortfolioPhoto.id == photo_id))
     if photo is None:

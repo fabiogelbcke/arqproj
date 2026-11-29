@@ -50,7 +50,7 @@ from backend.portfolio.models import (
 from backend.projects.enums import DetailType
 from backend.projects.models import ProjectTypeDef
 from backend.tenancy.middleware import REDIRECT_MAX_AGE, redirect_url
-from backend.tenancy.models import Feature, Locale
+from backend.tenancy.models import Locale
 from backend.tenancy.resolve import CurrentTenant, resolve
 from backend.web.auth import COOKIE
 from backend.web.portfolio import (
@@ -352,7 +352,7 @@ async def _page(request: Request) -> Response | None:
         pairs: dict = {}
         works = []
         for entry, photos in await entries_with_photos(db):
-            shown, found_pairs = compared(photos, tenant.has(Feature.BEFORE_AFTER))
+            shown, found_pairs = compared(photos)
             pairs.update(found_pairs)
             if shown:
                 works.append((entry, shown))
