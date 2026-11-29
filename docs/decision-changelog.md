@@ -63,6 +63,8 @@ office, not Unio, so the name confused more than it explained. Accepted: the
 sign-up no longer names the sender; "pelo WhatsApp" stays, and the welcome
 message that follows at once names the project and the office.
 
+---
+
 ## 2026-11-29 — A47: one "Receber atualizações" box, WhatsApp first
 
 **Was:** the client's page had two boxes, "Atualizações por e-mail" and, in
