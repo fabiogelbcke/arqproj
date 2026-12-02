@@ -1484,7 +1484,16 @@
       "resultCount_other": "{{count}} propostas encontradas",
       "noResults": "Nenhuma proposta encontrada para “{{query}}”.",
       "totalOpen": "{{amount}} em aberto",
-      "totalAccepted": "{{amount}} aceitos"
+      "totalAccepted": "{{amount}} aceitos",
+      "archive": "Arquivar",
+      "unarchive": "Desarquivar",
+      "archivedGroup": "Arquivadas ({{count}})",
+      "archivedDone": "“{{name}}” arquivada. O link do cliente fica fora do ar até você desarquivar.",
+      "archivedAcceptedDone": "“{{name}}” arquivada.",
+      "unarchivedDone": "“{{name}}” desarquivada.",
+      "stateOpen": "Em aberto",
+      "stateAccepted": "Aceita",
+      "stateDeclined": "Recusada"
     },
     "pdf": {
       "greeting": "Prezado(a) Senhor(a),",
@@ -1498,6 +1507,8 @@
       "acceptance": "Aceite em ____/____/______",
       "date": "{{city}}, {{day}} de {{month}} de {{year}}",
       "dateNoCity": "{{day}} de {{month}} de {{year}}",
+      "location": "Local: {{location}}",
+      "area": "Área: {{area}}",
       "months": [
         "janeiro",
         "fevereiro",
@@ -1529,6 +1540,10 @@
       "to": "Para quem",
       "client": "Nome do cliente",
       "clientHint": "Aparece no início da proposta e na assinatura.",
+      "location": "Local da obra (opcional)",
+      "area": "Área (opcional)",
+      "workHint": "Aparece abaixo do nome do cliente.",
+      "badArea": "Escreva a área só com números, como 120 ou 85,5.",
       "city": "Cidade",
       "date": "Data",
       "intro": "Abertura",

@@ -36,6 +36,21 @@ export function useDeclineProposal() {
   });
 }
 
+/** "Arquivar" / "Desarquivar" (2 Dec 2026): apart from the proposal's outcome. */
+export function useArchiveProposal() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ row, archived }: { row: ProposalRow; archived: boolean }) =>
+      call(
+        api.PUT("/api/projects/{project_id}/proposal-archived", {
+          params: { path: { project_id: row.project_id } },
+          body: { archived },
+        }),
+      ),
+    onSuccess: () => void client.invalidateQueries({ queryKey: PROPOSALS }),
+  });
+}
+
 export function useGenerator(projectId: string) {
   return useQuery({
     queryKey: proposalKey(projectId),
@@ -124,6 +139,11 @@ export function typedAmount(typed: string, locale: string): string {
   let digits = typed.replace(/\D/g, "").replace(/^0+/, "").slice(0, String(LIMITS.proposalAmount).length);
   if (Number(digits) > LIMITS.proposalAmount) digits = digits.slice(0, -1);
   return digits ? formatAmount(Number(digits), locale) : "";
+}
+
+/** An area as people write it in the field: "1.250,5" (pt-BR), "1,250.5" (en). */
+export function areaText(area: number, locale: string): string {
+  return new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(area);
 }
 
 /** Centavos as the field shows them: 2900000 → "29.000,00" (pt-BR). */

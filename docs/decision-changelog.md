@@ -19,6 +19,23 @@ a new entry too.
 
 ---
 
+## 2026-12-02 — A42: a proposal's location and area, and archiving proposals
+
+**Was:** a proposal named only the client; the Propostas tab listed every
+proposal under "Ativas", "Aceitas" or "Recusadas" for good, and "Recusada" was
+the only way to put one away, which also says the client declined.
+
+**Now:** a proposal may name the work's location and area (both optional,
+prefilled from the project's details), one line under the client's name.
+"Arquivar" puts any proposal under "Arquivadas (n)" without changing its
+outcome; one not accepted is offline for clients until "Desarquivar".
+
+**Why:** Fabio, 2 Dec 2026: offices write the place and the metragem in their
+proposals, and old proposals clutter the tab whether or not they were declined.
+Asked whether archiving should be a separate outcome or just out of sight, he
+chose separate from "Recusada"; taking the link offline was his suggestion, for
+proposals that never got an answer.
+
 ## 2026-11-29 — A42, A46, A49: proposals, before-and-after and comments for every office
 
 **Was:** each was behind its own feature (A40), off until the operator dashboard

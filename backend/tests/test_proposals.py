@@ -9,8 +9,8 @@ import pytest
 from sqlalchemy import text
 
 from backend.identity.models import Role
-from backend.proposals.content import ProposalContent, in_words, money
-from backend.proposals.pdf import render
+from backend.proposals.content import ProposalContent, area_text, in_words, money
+from backend.proposals.pdf import render, work_line
 from backend.tenancy.models import Locale
 from backend.tests import test_office
 from backend.tests.test_office import ALINEA, NORTE, PNG, sign_in_as
@@ -151,6 +151,83 @@ async def test_the_propostas_tab_lists_open_accepted_and_declined_proposals(
     assert reopened.status_code == 200, reopened.text
     listed = (await client.get("/api/proposals", headers=owner)).json()
     assert {row["name"]: row["state"] for row in listed}["Casa do Lago"] == "open"
+
+
+async def archived(client, headers, project_id, value=True):
+    return await client.put(
+        f"/api/projects/{project_id}/proposal-archived", json={"archived": value}, headers=headers
+    )
+
+
+async def seen_by_a_client(client, path):
+    """The answer without the staff session, which stays for what follows."""
+    kept = list(client.cookies.jar)
+    client.cookies.clear()
+    try:
+        return (await client.get(path, headers=ALINEA)).status_code
+    finally:
+        for cookie in kept:
+            client.cookies.jar.set_cookie(cookie)
+
+
+def states(listed):
+    return {row["name"]: (row["state"], row["archived"]) for row in listed}
+
+
+async def test_archiving_puts_a_proposal_away_and_takes_its_page_offline(client, db_session, owner):
+    """ "Arquivar" (2 Dec 2026): apart from accepting or declining. A proposal not
+    accepted is offline for clients until "Desarquivar"; staff still see it."""
+    await make_proposal(db_session)
+    garden = await casa_jardim(client)
+    assert (await save(client, owner, garden["id"])).status_code == 201
+    assert await seen_by_a_client(client, "/api/pages/casa-jardim") == 200
+
+    assert (await archived(client, owner, garden["id"])).status_code == 204
+    assert (await archived(client, owner, garden["id"])).status_code == 204  # twice: the same
+    listed = (await client.get("/api/proposals", headers=owner)).json()
+    assert states(listed)["Casa Jardim"] == ("open", True)
+    # (The page's shell answers from the same lookup; it needs the built app.)
+    for path in ("/api/pages/casa-jardim", "/api/pages/casa-jardim/proposal.pdf"):
+        assert await seen_by_a_client(client, path) == 404, path
+    assert (await client.get("/api/pages/casa-jardim", headers=owner)).status_code == 200
+
+    assert (await archived(client, owner, garden["id"], False)).status_code == 204
+    listed = (await client.get("/api/proposals", headers=owner)).json()
+    assert states(listed)["Casa Jardim"] == ("open", False)
+    assert await seen_by_a_client(client, "/api/pages/casa-jardim") == 200
+
+
+async def test_an_archived_accepted_proposal_keeps_the_projects_page(client, db_session, owner):
+    await make_proposal(db_session)
+    garden = await casa_jardim(client)
+    await save(client, owner, garden["id"])
+    assert (await accept(client, owner, garden["id"])).status_code == 200
+    assert (await archived(client, owner, garden["id"])).status_code == 204
+    listed = (await client.get("/api/proposals", headers=owner)).json()
+    assert states(listed)["Casa Jardim"] == ("accepted", True)
+    assert await seen_by_a_client(client, "/api/pages/casa-jardim") == 200
+
+
+async def test_accepting_an_archived_proposal_brings_it_back(client, db_session, owner):
+    await make_proposal(db_session)
+    garden = await casa_jardim(client)
+    await save(client, owner, garden["id"])
+    await archived(client, owner, garden["id"])
+    assert (await accept(client, owner, garden["id"])).status_code == 200
+    listed = (await client.get("/api/proposals", headers=owner)).json()
+    assert states(listed)["Casa Jardim"] == ("accepted", False)
+    assert await seen_by_a_client(client, "/api/pages/casa-jardim") == 200
+
+
+async def test_only_a_proposal_is_archived_here(client, db_session, owner):
+    """A project that never was a proposal, or another office's, isn't found."""
+    garden = await casa_jardim(client)  # an active project with no proposal
+    assert (await archived(client, owner, garden["id"])).status_code == 404
+    await make_proposal(db_session)
+    norte = await sign_in_as(
+        client, db_session, "dona@norte.example", Role.OWNER, host=NORTE, slug="norte"
+    )
+    assert (await archived(client, norte, garden["id"])).status_code == 404
 
 
 async def test_a_proposal_never_saved_cant_be_accepted(client, db_session, owner):
@@ -624,6 +701,48 @@ async def test_the_page_shows_the_proposal_with_its_amounts_written_out(client, 
     assert shown["not_included"] == ["Projeto estrutural", "Projeto de paisagismo"]
 
 
+async def test_a_new_proposal_takes_the_projects_location_and_area(client, db_session, owner):
+    from backend.tests.test_page_edit import edit
+
+    await edit(
+        client,
+        owner,
+        "PATCH",
+        "/content",
+        details=[
+            {"key": "location", "value": "Rua das Araucárias, 45 – Joinville"},
+            {"key": "built_area", "value": "212,5"},
+        ],
+    )
+    await make_proposal(db_session)
+    found = await casa_jardim(client)
+    first = (await client.get(f"/api/projects/{found['id']}/proposal", headers=owner)).json()
+    assert (first["start"]["location"], first["start"]["area"]) == (
+        "Rua das Araucárias, 45 – Joinville",
+        212.5,
+    )
+
+
+async def test_location_and_area_are_optional_and_shown_under_the_client(client, db_session, owner):
+    await make_proposal(db_session)
+    found = await casa_jardim(client)
+    assert (await save(client, owner, found["id"])).status_code == 201
+    shown = (await client.get("/api/pages/casa-jardim", headers=ALINEA)).json()["proposal"]
+    assert shown["work_line"] == ""
+
+    saved = await save(client, owner, found["id"], location=" Joinville ", area=1250.5)
+    assert saved.status_code == 201, saved.text
+    shown = (await client.get("/api/pages/casa-jardim", headers=ALINEA)).json()["proposal"]
+    assert shown["work_line"] == "Local: Joinville · Área:\u00a01.250,5\u00a0m²"
+
+
+@pytest.mark.parametrize("area", [0, -3, "muito", 10_000_000_000])
+async def test_an_area_that_isnt_one_is_refused(client, db_session, owner, area):
+    await make_proposal(db_session)
+    found = await casa_jardim(client)
+    assert (await save(client, owner, found["id"], area=area)).status_code == 422
+
+
 # -- presets and defaults -------------------------------------------------------------
 
 
@@ -727,6 +846,30 @@ def test_the_pdf_says_what_the_proposal_holds():
         "ALINEA",  # no logo: the office's name at the top
     ):
         assert expected in drawn, expected
+
+
+def test_the_pdf_names_the_works_location_and_area_when_given():
+    bare = ProposalContent.model_validate(content())
+    assert work_line(bare, Locale.PT_BR) == ""
+    given = ProposalContent.model_validate(content(location="Joinville", area=380))
+    pdf = render(
+        given, office_name="Alinea", project_name="Casa Jardim", logo=None, locale=Locale.PT_BR
+    )
+    assert "Local: Joinville · Área: 380 m²" in pdf_text(pdf)
+    only_area = ProposalContent.model_validate(content(area=85.5))
+    assert work_line(only_area, Locale.EN) == "Area:\u00a085.5\u00a0m²"
+
+
+@pytest.mark.parametrize(
+    ("area", "pt", "en"),
+    [
+        (380, "380 m²", "380 m²"),
+        (1250.5, "1.250,5 m²", "1,250.5 m²"),
+        (12.25, "12,25 m²", "12.25 m²"),
+    ],
+)
+def test_areas_are_written_as_people_write_them(area, pt, en):
+    assert (area_text(area, Locale.PT_BR), area_text(area, Locale.EN)) == (pt, en)
 
 
 def test_the_pdf_draws_any_text_and_survives_a_broken_logo():

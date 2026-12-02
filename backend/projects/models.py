@@ -208,6 +208,9 @@ class Project(IdMixin, TimestampsMixin, TenantOwned, Base):
     creation_key: Mapped[str | None] = mapped_column(Text)
     # The status before archiving: undoing an archive may only return to it.
     archived_from: Mapped[ProjectStatus | None] = mapped_column(TextEnum(ProjectStatus))
+    # When its proposal was put away under "Arquivadas" (A42), apart from its
+    # outcome. A proposal not accepted is then offline for clients.
+    proposal_archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The cover photo, in a `_capa` folder inside the project's folder.
     cover_file_id: Mapped[str | None] = mapped_column(Text)
     cover_type: Mapped[CoverType | None] = mapped_column(TextEnum(CoverType))

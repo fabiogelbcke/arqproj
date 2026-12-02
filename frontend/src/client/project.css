@@ -472,6 +472,8 @@ html:has(.client .dock) { scroll-padding-bottom: 96px; }
   margin-top: 36px;
 }
 .client .proposal-date { margin: 0 0 14px; font-size: var(--text-sm); color: var(--muted); }
+/* "Local: … · Área: 380 m²", right under the date. */
+.client .proposal-date:has(+ .proposal-work) { margin-bottom: 2px; }
 .client .proposal-intro { display: grid; gap: 12px; max-width: 62ch; font-size: var(--text-md); line-height: 1.7; }
 .client .proposal-intro p { margin: 0; }
 .client .proposal-opening__side { display: grid; gap: 14px; }

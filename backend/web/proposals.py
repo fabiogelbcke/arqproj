@@ -37,12 +37,13 @@ from backend.identity.emails import is_email, tidy_email
 from backend.identity.models import User
 from backend.office.models import LogoType, OfficeProfile
 from backend.office.profile import profile as load_profile
-from backend.projects.enums import ProjectStatus
-from backend.projects.models import Project, ProjectSlug
+from backend.projects.enums import DetailKey, ProjectStatus
+from backend.projects.models import Project, ProjectDetail, ProjectSlug
 from backend.projects.stages import BuiltinText, builtin_texts, stage_texts
 from backend.proposals.content import (
     AMOUNT_MAX,
     INTRO_MAX,
+    LOCATION_MAX,
     NOTES_MAX,
     SERVICES_MAX,
     ProposalContent,
@@ -55,7 +56,7 @@ from backend.proposals.models import (
     Proposal,
     ProposalServicePreset,
 )
-from backend.proposals.pdf import date_line, fill, render, texts
+from backend.proposals.pdf import date_line, fill, render, texts, work_line
 from backend.storage.base import StorageError
 from backend.storage.connections import storage_for
 from backend.storage.models import StorageConnection
@@ -90,6 +91,18 @@ def in_proposal(project: Project) -> bool:
     return project.status is ProjectStatus.PROPOSAL or (
         project.status is ProjectStatus.ARCHIVED and project.archived_from is ProjectStatus.PROPOSAL
     )
+
+
+# A proposal not accepted (open or declined) that staff archived: its page is
+# offline for clients, as if it never existed, until it is unarchived (2 Dec 2026).
+# Accepted ones keep their page: it is the project's now.
+ARCHIVED_OFFLINE = Project.proposal_archived_at.is_not(None) & (
+    (Project.status == ProjectStatus.PROPOSAL)
+    | (
+        (Project.status == ProjectStatus.ARCHIVED)
+        & (Project.archived_from == ProjectStatus.PROPOSAL)
+    )
+)
 
 
 async def latest(db: AsyncSession, project_id: uuid.UUID) -> Proposal | None:
@@ -170,6 +183,9 @@ class ProposalOut(BaseModel):
     version: int
     date_line: str  # "Joinville, 7 de outubro de 2026"
     client_name: str
+    # "Local: … · Área: 380 m²", under the client's name in the letter and under the
+    # date on the client's page; "" without either.
+    work_line: str
     intro: str
     services: list[ServiceOut]
     fee: str  # "" while the generator has no fee yet
@@ -191,6 +207,7 @@ def proposal_out(content: ProposalContent, version: int, locale: Locale, url: st
         version=version,
         date_line=date_line(content, locale),
         client_name=content.client_name,
+        work_line=work_line(content, locale),
         intro=content.intro,
         services=[ServiceOut(title=s.title, description=s.description) for s in content.services],
         fee=money(content.fee, locale) if content.fee else "",
@@ -298,6 +315,23 @@ async def _project(db: AsyncSession, project_id: uuid.UUID) -> Project:
     return project
 
 
+async def _work(db: AsyncSession, project_id: uuid.UUID) -> tuple[str, float | None]:
+    """A new proposal's location and area, from the project's details when it
+    has them: its location, and its total area, else its built one."""
+    found = {
+        key: (text, number)
+        for key, text, number in await db.execute(
+            select(ProjectDetail.key, ProjectDetail.value_text, ProjectDetail.value_number).where(
+                ProjectDetail.project_id == project_id
+            )
+        )
+    }
+    location = (found.get(DetailKey.LOCATION) or ("", None))[0] or ""
+    areas = (found.get(key, ("", None))[1] for key in (DetailKey.TOTAL_AREA, DetailKey.BUILT_AREA))
+    area = next((a for a in areas if a), None)
+    return location[:LOCATION_MAX], float(area) if area and area > 0 else None
+
+
 def _today(tenant: CurrentTenant) -> date:
     try:
         return datetime.now(ZoneInfo(tenant.timezone)).date()
@@ -326,6 +360,23 @@ class ProposalRow(BaseModel):
     fee: int | None  # centavos
     created_at: datetime
     row_version: int  # for "Recusada" and undoing it, as any project change
+    # Put away under "Arquivadas", whatever its state (2 Dec 2026).
+    archived: bool
+
+
+# The Propostas tab's: open, declined (archived while a proposal), and accepted
+# (active or completed, with a proposal saved).
+LISTED = (
+    (Project.status == ProjectStatus.PROPOSAL)
+    | (
+        (Project.status == ProjectStatus.ARCHIVED)
+        & (Project.archived_from == ProjectStatus.PROPOSAL)
+    )
+    | (
+        Project.status.in_([ProjectStatus.ACTIVE, ProjectStatus.COMPLETED])
+        & exists().where(Proposal.project_id == Project.id)
+    )
+)
 
 
 @router.get("/proposals", responses=documented(401))
@@ -335,20 +386,11 @@ async def proposal_list(
 ) -> list[ProposalRow]:
     """Every proposal: open ones, those accepted (projects now) and those declined;
     the most recently changed first."""
-    has_one = exists().where(Proposal.project_id == Project.id)
     rows = (
         await db.execute(
             select(Project, ProjectSlug.slug)
             .join(ProjectSlug, (ProjectSlug.project_id == Project.id) & ProjectSlug.is_current)
-            .where(
-                Project.deleted_at.is_(None),
-                (Project.status == ProjectStatus.PROPOSAL)
-                | (
-                    (Project.status == ProjectStatus.ARCHIVED)
-                    & (Project.archived_from == ProjectStatus.PROPOSAL)
-                )
-                | (Project.status.in_([ProjectStatus.ACTIVE, ProjectStatus.COMPLETED]) & has_one),
-            )
+            .where(Project.deleted_at.is_(None), LISTED)
         )
     ).all()
     newest = {
@@ -383,6 +425,7 @@ async def proposal_list(
                 fee=found.content.get("fee") if found else None,
                 created_at=project.created_at,
                 row_version=project.row_version,
+                archived=project.proposal_archived_at is not None,
             )
         )
     return sorted(listed, key=lambda row: row.saved_at or row.created_at, reverse=True)
@@ -431,8 +474,11 @@ async def generator(
     if newest is not None:
         start = ProposalStart.model_validate(newest.content)
     else:
+        location, area = await _work(db, project.id)
         start = ProposalStart(
             client_name=project.client_name,
+            location=location,
+            area=area,
             city=office.city,
             date=_today(tenant),
             intro=intro,
@@ -602,6 +648,32 @@ class AcceptIn(BaseModel):
     row_version: int
 
 
+class ArchiveIn(BaseModel):
+    archived: bool
+
+
+@router.put(
+    "/projects/{project_id}/proposal-archived", status_code=204, responses=documented(401, 404)
+)
+async def archive(
+    project_id: uuid.UUID,
+    body: ArchiveIn,
+    _staff: CurrentStaff = Depends(require_csrf),
+    db: AsyncSession = Depends(get_tenant_session),
+) -> None:
+    """ "Arquivar" and "Desarquivar" in the Propostas tab: the proposal goes under
+    "Arquivadas", or back to its group. Its outcome stays as it was; one not
+    accepted is offline for clients meanwhile. Doing it twice changes nothing."""
+    changed = await db.execute(
+        update(Project)
+        .where(Project.id == project_id, Project.deleted_at.is_(None), LISTED)
+        .values(proposal_archived_at=func.now() if body.archived else None)
+    )
+    if changed.rowcount != 1:
+        raise ApiError(404, ErrorCode.PROJECT_NOT_FOUND)
+    await db.commit()
+
+
 @router.post("/projects/{project_id}/accept-proposal", responses=documented(401, 404, 409, 422))
 async def accept(
     project_id: uuid.UUID,
@@ -624,7 +696,12 @@ async def accept(
                 Project.status == ProjectStatus.PROPOSAL,
                 Project.row_version == body.row_version,
             )
-            .values(status=ProjectStatus.ACTIVE, row_version=Project.row_version + 1)
+            # Accepted, it leaves "Arquivadas": its page is the project's now.
+            .values(
+                status=ProjectStatus.ACTIVE,
+                row_version=Project.row_version + 1,
+                proposal_archived_at=None,
+            )
         )
         if accepted.rowcount != 1:  # archived or changed meanwhile
             raise ApiError(409, ErrorCode.PROJECT_CHANGED)

@@ -1306,6 +1306,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/proposal-archived": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Archive
+         * @description "Arquivar" and "Desarquivar" in the Propostas tab: the proposal goes under
+         *     "Arquivadas", or back to its group. Its outcome stays as it was; one not
+         *     accepted is offline for clients meanwhile. Doing it twice changes nothing.
+         */
+        put: operations["archive_api_projects__project_id__proposal_archived_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/accept-proposal": {
         parameters: {
             query?: never;
@@ -2422,6 +2444,11 @@ export interface components {
              * Format: uuid
              */
             tenant_id: string;
+        };
+        /** ArchiveIn */
+        ArchiveIn: {
+            /** Archived */
+            archived: boolean;
         };
         /**
          * Author
@@ -3633,6 +3660,13 @@ export interface components {
             /** Client Name */
             client_name: string;
             /**
+             * Location
+             * @default
+             */
+            location: string;
+            /** Area */
+            area?: number | null;
+            /**
              * City
              * @default
              */
@@ -3703,6 +3737,8 @@ export interface components {
             date_line: string;
             /** Client Name */
             client_name: string;
+            /** Work Line */
+            work_line: string;
             /** Intro */
             intro: string;
             /** Services */
@@ -3757,6 +3793,8 @@ export interface components {
             created_at: string;
             /** Row Version */
             row_version: number;
+            /** Archived */
+            archived: boolean;
         };
         /**
          * ProposalStart
@@ -3766,6 +3804,13 @@ export interface components {
         ProposalStart: {
             /** Client Name */
             client_name: string;
+            /**
+             * Location
+             * @default
+             */
+            location: string;
+            /** Area */
+            area?: number | null;
             /**
              * City
              * @default
@@ -8885,6 +8930,57 @@ export interface operations {
                 content: {
                     "application/pdf": unknown;
                 };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    archive_api_projects__project_id__proposal_archived_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArchiveIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Unauthorized */
             401: {

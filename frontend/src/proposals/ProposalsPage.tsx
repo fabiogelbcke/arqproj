@@ -1,9 +1,11 @@
 // The Propostas tab (A42): /painel/propostas. The projects page's toolbar (a
 // search and "Nova proposta"), then the office's proposals in three groups: open
 // ("Ativas"), accepted (projects now) and declined ("Recusadas", archived while
-// a proposal), each a list with its total. A proposal opens on its page, as the
-// client sees it; one never saved opens in the generator, to be written.
-import { useMemo, useRef } from "react";
+// a proposal), each a list with its total. Those put away with "Arquivar" wait
+// under "Arquivadas (n)", closed, whatever their outcome (2 Dec 2026). A proposal
+// opens on its page, as the client sees it; one never saved opens in the
+// generator, to be written.
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
@@ -17,7 +19,13 @@ import { loadError } from "../ui/loadError";
 import { MoreIcon } from "../ui/MoreIcon";
 import { SearchBox } from "../ui/SearchBox";
 import { toast, toastError } from "../ui/Toast";
-import { formatAmount, useDeclineProposal, useProposalList, type ProposalRow } from "./proposals";
+import {
+  formatAmount,
+  useArchiveProposal,
+  useDeclineProposal,
+  useProposalList,
+  type ProposalRow,
+} from "./proposals";
 import styles from "./proposals.module.css";
 
 const GROUPS = [
@@ -98,7 +106,7 @@ export function ProposalsPage() {
         </div>
       ) : (
         GROUPS.map((group) => {
-          const shown = rows.filter((row) => row.state === group.state);
+          const shown = rows.filter((row) => row.state === group.state && !row.archived);
           // An empty group of accepted or declined ones says nothing; "Ativas" says so,
           // unless a search left it empty.
           if (!shown.length && (group.state !== "open" || filtering)) return null;
@@ -128,7 +136,36 @@ export function ProposalsPage() {
           );
         })
       )}
+      {list.data && !none && <ArchivedProposals rows={rows.filter((row) => row.archived)} filtering={filtering} />}
     </>
+  );
+}
+
+const STATE_LABEL = {
+  open: "proposal.list.stateOpen",
+  accepted: "proposal.list.stateAccepted",
+  declined: "proposal.list.stateDeclined",
+} as const;
+
+/** "Arquivadas (n)", closed, under the groups; open while a search finds some. */
+function ArchivedProposals({ rows, filtering }: { rows: ProposalRow[]; filtering: boolean }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  if (rows.length === 0) return null;
+  const shown = open || filtering;
+  return (
+    <section className={styles.archived} aria-label={t("proposal.list.archivedGroup", { count: rows.length })}>
+      <Button size="small" aria-expanded={shown} onPress={() => setOpen(!shown)}>
+        {t("proposal.list.archivedGroup", { count: rows.length })}
+      </Button>
+      {shown && (
+        <ul className={styles.rows}>
+          {rows.map((row) => (
+            <Row key={row.project_id} row={row} />
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -161,6 +198,7 @@ function Row({ row }: { row: ProposalRow }) {
   const me = useMe();
   const navigate = useNavigate();
   const decline = useDeclineProposal();
+  const archive = useArchiveProposal();
   const timeZone = me.data?.tenant_timezone ?? "America/Sao_Paulo";
   const writer = `/projetos/${row.project_id}/proposta`;
   const when = row.saved_at
@@ -174,23 +212,50 @@ function Row({ row }: { row: ProposalRow }) {
         onError: (failure) => toastError(failure),
       },
     );
-  const items =
-    row.state === "open"
+  const putAway = (archived: boolean) =>
+    archive.mutate(
+      { row, archived },
+      {
+        onSuccess: () =>
+          toast(
+            t(
+              !archived
+                ? "proposal.list.unarchivedDone"
+                : row.state === "accepted"
+                  ? "proposal.list.archivedAcceptedDone"
+                  : "proposal.list.archivedDone",
+              { name: row.name },
+            ),
+            () => archive.mutate({ row, archived: !archived }, { onError: (failure) => toastError(failure) }),
+          ),
+        onError: (failure) => toastError(failure),
+      },
+    );
+  const archiveItem = { id: "archive", label: t("proposal.list.archive") };
+  // Archived: only taking it back out; its outcome is changed from its group.
+  const items = row.archived
+    ? [{ id: "unarchive", label: t("proposal.list.unarchive") }]
+    : row.state === "open"
       ? [
           { id: "edit", label: t("proposal.list.edit") },
           { id: "decline", label: t("proposal.list.decline") },
+          archiveItem,
         ]
       : row.state === "declined"
-        ? [{ id: "reopen", label: t("proposal.list.reopen") }]
-        : [];
+        ? [{ id: "reopen", label: t("proposal.list.reopen") }, archiveItem]
+        : [archiveItem];
   const name = (
     <>
-      <span className={styles.rowName}>{row.name}</span>
+      <span className={styles.rowName}>
+        {row.name}
+        {/* Archived ones say how they ended, the group no longer does. */}
+        {row.archived && <span className={`${styles.tag} ${styles.nameTag}`}>{t(STATE_LABEL[row.state])}</span>}
+      </span>
       <span className={styles.rowClient}>{row.client_name}</span>
     </>
   );
   return (
-    <li className={styles.row} data-state={row.state}>
+    <li className={styles.row} data-state={row.state} data-archived={row.archived || undefined}>
       {/* Saved: its page, as the client sees it (or the project, once accepted).
           Never saved: the generator, to write it. The whole row is the link. */}
       {row.version ? (
@@ -219,6 +284,7 @@ function Row({ row }: { row: ProposalRow }) {
           items={items}
           onAction={(id) => {
             if (id === "edit") navigate(writer);
+            else if (id === "archive" || id === "unarchive") putAway(id === "archive");
             else change(id === "decline");
           }}
         >

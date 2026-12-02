@@ -43,6 +43,7 @@ export function ProposalLetter({
       </header>
       <p>{proposal.date_line}</p>
       <p className={styles.recipient}>{upper(proposal.client_name)}</p>
+      {proposal.work_line && <p className={styles.work}>{proposal.work_line}</p>}
       <p>{t("proposal.pdf.greeting")}</p>
       <Paragraphs text={proposal.intro} />
 

@@ -148,6 +148,7 @@ function Presentation({ proposal, office }: { proposal: Proposal; office: string
       <div className="proposal-opening">
         <div className="proposal-opening__text">
           <p className="proposal-date">{proposal.date_line}</p>
+          {proposal.work_line && <p className="proposal-date proposal-work">{proposal.work_line}</p>}
           <div className="proposal-intro">
             <p className="proposal-to">{t("proposal.pdf.greeting")}</p>
             <Paragraphs text={proposal.intro} />

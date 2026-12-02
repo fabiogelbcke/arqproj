@@ -27,6 +27,7 @@
   "shareBytes": 314572800,
   "shareFiles": 200,
   "proposalClient": 80,
+  "proposalLocation": 120,
   "proposalCity": 60,
   "proposalAddress": 120,
   "proposalPhone": 40,

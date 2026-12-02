@@ -4971,6 +4971,70 @@
         }
       }
     },
+    "/api/projects/{project_id}/proposal-archived": {
+      "put": {
+        "summary": "Archive",
+        "description": "\"Arquivar\" and \"Desarquivar\" in the Propostas tab: the proposal goes under\n\"Arquivadas\", or back to its group. Its outcome stays as it was; one not\naccepted is offline for clients meanwhile. Doing it twice changes nothing.",
+        "operationId": "archive_api_projects__project_id__proposal_archived_put",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArchiveIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/accept-proposal": {
       "post": {
         "summary": "Accept",
@@ -9432,6 +9496,19 @@
         "title": "AnalyticsOut",
         "description": "Product analytics for the browser (A39), given only to signed-in staff and\nonly where the server has PostHog set, so one image serves staging and\nproduction with each one's own key. Visitors get their own, cookieless setup\nfrom `/api/tenant` (`web.tenant.VisitorAnalyticsOut`)."
       },
+      "ArchiveIn": {
+        "properties": {
+          "archived": {
+            "type": "boolean",
+            "title": "Archived"
+          }
+        },
+        "type": "object",
+        "required": [
+          "archived"
+        ],
+        "title": "ArchiveIn"
+      },
       "Author": {
         "type": "string",
         "enum": [
@@ -13178,6 +13255,25 @@
             "maxLength": 80,
             "title": "Client Name"
           },
+          "location": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Location",
+            "default": ""
+          },
+          "area": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMaximum": 10000000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area"
+          },
           "city": {
             "type": "string",
             "maxLength": 60,
@@ -13290,6 +13386,10 @@
             "type": "string",
             "title": "Client Name"
           },
+          "work_line": {
+            "type": "string",
+            "title": "Work Line"
+          },
           "intro": {
             "type": "string",
             "title": "Intro"
@@ -13357,6 +13457,7 @@
           "version",
           "date_line",
           "client_name",
+          "work_line",
           "intro",
           "services",
           "fee",
@@ -13438,6 +13539,10 @@
           "row_version": {
             "type": "integer",
             "title": "Row Version"
+          },
+          "archived": {
+            "type": "boolean",
+            "title": "Archived"
           }
         },
         "type": "object",
@@ -13451,7 +13556,8 @@
           "saved_at",
           "fee",
           "created_at",
-          "row_version"
+          "row_version",
+          "archived"
         ],
         "title": "ProposalRow"
       },
@@ -13461,6 +13567,25 @@
             "type": "string",
             "maxLength": 80,
             "title": "Client Name"
+          },
+          "location": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Location",
+            "default": ""
+          },
+          "area": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMaximum": 10000000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area"
           },
           "city": {
             "type": "string",

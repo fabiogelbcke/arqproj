@@ -20,7 +20,7 @@ from pathlib import Path
 from fpdf import FPDF
 from PIL import Image
 
-from backend.proposals.content import ProposalContent, in_words, money
+from backend.proposals.content import ProposalContent, area_text, in_words, money
 from backend.tenancy.models import Locale
 
 log = logging.getLogger(__name__)
@@ -121,6 +121,21 @@ def _footer(content: ProposalContent, locale: Locale) -> str:
     return " - ".join(part for part in parts if part)
 
 
+def work_line(content: ProposalContent, locale: Locale) -> str:
+    """ "Local: Rua das Palmeiras, 120 – Joinville · Área: 380 m²": what of the
+    two the proposal gives, under the client's name; "" for neither."""
+    words = texts(locale)["pdf"]
+    parts = []
+    if content.location:
+        parts.append(fill(words["location"], location=content.location))
+    if content.area:
+        # Kept on one line: never "Área:" at a line's end and "380 m²" on the next.
+        parts.append(
+            fill(words["area"], area=area_text(content.area, locale)).replace(" ", "\u00a0")
+        )
+    return " · ".join(parts)
+
+
 def date_line(content: ProposalContent, locale: Locale) -> str:
     words = texts(locale)["pdf"]
     when = {
@@ -166,6 +181,8 @@ def render(
     paragraph(date_line(content, locale), align="L")
     pdf.ln(2)
     paragraph(content.client_name.upper(), align="L", gap=2)
+    if line := work_line(content, locale):
+        paragraph(line, align="L", gap=2)
     paragraph(words["greeting"], align="L")
     if content.intro:
         paragraph(content.intro)

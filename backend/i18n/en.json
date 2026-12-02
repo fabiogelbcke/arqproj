@@ -1484,7 +1484,16 @@
       "resultCount_other": "{{count}} proposals found",
       "noResults": "No proposals found for “{{query}}”.",
       "totalOpen": "{{amount}} open",
-      "totalAccepted": "{{amount}} accepted"
+      "totalAccepted": "{{amount}} accepted",
+      "archive": "Archive",
+      "unarchive": "Unarchive",
+      "archivedGroup": "Archived ({{count}})",
+      "archivedDone": "“{{name}}” archived. The client's link is offline until you unarchive it.",
+      "archivedAcceptedDone": "“{{name}}” archived.",
+      "unarchivedDone": "“{{name}}” unarchived.",
+      "stateOpen": "Open",
+      "stateAccepted": "Accepted",
+      "stateDeclined": "Declined"
     },
     "pdf": {
       "greeting": "Dear Sir or Madam,",
@@ -1498,6 +1507,8 @@
       "acceptance": "Accepted on ____/____/______",
       "date": "{{city}}, {{month}} {{day}}, {{year}}",
       "dateNoCity": "{{month}} {{day}}, {{year}}",
+      "location": "Location: {{location}}",
+      "area": "Area: {{area}}",
       "months": [
         "January",
         "February",
@@ -1529,6 +1540,10 @@
       "to": "Addressed to",
       "client": "Client's name",
       "clientHint": "Shown at the start of the proposal and by the signature.",
+      "location": "Work location (optional)",
+      "area": "Area (optional)",
+      "workHint": "Shown under the client's name.",
+      "badArea": "Write the area in numbers only, like 120 or 85.5.",
       "city": "City",
       "date": "Date",
       "intro": "Opening",
