@@ -212,6 +212,7 @@ def test_the_app_has_exactly_the_access_migrations_granted(migrated_url):
                 "current_position",
                 "files_scanned_at",
                 "folder_id",  # a Drive account switch: new, empty folders
+                "proposal_archived_at",  # "Arquivar" in the Propostas tab (0060)
             )
         ),
         *(
