@@ -3,7 +3,7 @@ own address's root once published."""
 
 import re
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 from html import escape
 
 import pytest
@@ -35,12 +35,8 @@ def png(width: int, height: int) -> bytes:
 
 
 @pytest.fixture
-async def staff(office_owner, db_session):
-    """Alinea's owner, with before-and-after comparisons switched on for the
-    office (A46)."""
-    await db_session.execute(
-        text("UPDATE tenants SET features = features || '{before_after}' WHERE slug = 'alinea'")
-    )
+async def staff(office_owner):
+    """Alinea's owner."""
     return office_owner
 
 
@@ -867,6 +863,16 @@ async def test_with_project_members_the_team_is_the_members_not_a_typed_responsi
     assert "responsible" not in [t["key"] for t in project_page]
 
 
+async def test_a_work_completed_on_new_years_eve_is_of_the_offices_year(client, db_session, staff):
+    """Completed at 22:30 on 31 Dec in São Paulo: 2027 already in UTC, the
+    database's time zone in production (Cloud SQL)."""
+    await db_session.execute(text("SET TIME ZONE 'UTC'"))
+    late = datetime(2027, 1, 1, 1, 30, tzinfo=UTC)
+    await _project_facts(db_session, status="completed", completed=late)
+    drawn = await add(client, staff, project_id=await project_id(client))
+    assert drawn["year"] == 2026
+
+
 async def test_a_work_in_progress_takes_its_expected_year_unless_given_one(
     client, db_session, staff
 ):
@@ -1127,6 +1133,20 @@ async def test_only_a_video_sent_for_the_portfolio_is_registered(client, staff, 
     assert (await client.get("/api/portfolio", headers=staff)).json()["entries"][0]["videos"] == []
 
 
+async def test_a_video_registered_twice_is_kept_once(client, staff, tmp_path):
+    """A double click or a retry after a lost answer: two rows would share one
+    file, and removing either would take the other's video from storage."""
+    entry = await add(client, staff)
+    first = await send_video(client, staff, entry)
+    (video,) = first.json()["entries"][0]["videos"]
+    name = next(p.name for p in (tmp_path / "_portfolio").iterdir() if p.suffix == ".mp4")
+    again = await register_video(client, staff, entry, name)
+    assert again.status_code == 200, again.text
+    assert again.json()["entries"][0]["videos"] == [video]
+    posters = [p for p in (tmp_path / "_portfolio").iterdir() if p.name.endswith("-capa.jpg")]
+    assert len(posters) == 1  # the retry's frame isn't stored either
+
+
 @pytest.mark.parametrize(
     ("size", "mime_type", "status"),
     [(1000, "video/quicktime", 415), (200 * 1024 * 1024 + 1, "video/mp4", 413)],
@@ -1184,25 +1204,6 @@ def slides(page):
 
 def photos_of(answer, entry_id):
     return next(e for e in answer.json()["entries"] if e["id"] == entry_id)["photos"]
-
-
-async def test_switched_off_photos_arent_compared_and_a_pair_shows_as_two_photos(
-    client, db_session, staff
-):
-    entry, (first, second, third) = await three_photos(client, staff)
-    assert (await compare(client, staff, second, third)).status_code == 200
-    await publish(client, staff)
-    await db_session.execute(
-        text("UPDATE tenants SET features = array_remove(features, 'before_after')")
-    )
-    refused = await compare(client, staff, first, second)
-    assert (refused.status_code, refused.json()["error"]) == (409, "feature_off")
-    listed = await client.get("/api/portfolio", headers=staff)
-    assert all(p["comparison"] is None for p in photos_of(listed, entry))
-    client.cookies.clear()
-    page = (await client.get(f"/?projeto={entry}", headers=ALINEA)).text
-    assert len(slides(page)) == 3  # each photo on its own
-    assert "data-after=" not in page and "compare-tag" not in page
 
 
 async def test_a_photo_is_compared_with_another_of_its_work_and_undone(client, staff):

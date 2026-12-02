@@ -10,6 +10,7 @@ import { detailValue, googleCalendarLink, meetingWhen, paragraphs, type Page } f
 import { entriesFor } from "./Updates";
 import { shownFiles, sortFiles } from "./FileTools";
 import { cardIds } from "./ProjectPage";
+import { loadPhoneFormatting } from "../ui/phone";
 
 // The guided tour (Driver.js) is checked in the browser tests; here, when it starts.
 const tour = vi.hoisted(() => ({ startTour: vi.fn() }));
@@ -38,7 +39,6 @@ const PAGE: Page = {
   features: [],
   completed: false,
   archived: false,
-  current_position: null, // the previous release's (A30), unread now
   last_update: "2026-10-15T23:30:00Z", // 20:30 in São Paulo: still the 15th there
   details: [
     { key: "site_area", label: "Área do terreno", type: "area", value: 1240 },
@@ -59,6 +59,7 @@ const PAGE: Page = {
   in_proposal: false,
   proposal: null,
   proposal_url: null,
+  whatsapp: false,
 };
 
 function at(path: string, handlers: Record<string, () => { status?: number; body?: unknown }>) {
@@ -137,17 +138,118 @@ describe("the client page", () => {
       "POST /api/pages/casa-jardim/subscribe": () => ({ status: 204 }),
     });
     render(<ClientApp />);
-    const box = await screen.findByRole("region", { name: "Atualizações por e-mail" });
+    const box = await screen.findByRole("region", { name: "Receber atualizações" });
     const field = within(box).getByLabelText("Seu e-mail");
     await userEvent.type(field, "ana@gmail");
-    await userEvent.click(within(box).getByRole("button", { name: "Assinar" }));
+    await userEvent.click(within(box).getByRole("button", { name: "Inscrever-se" }));
     expect(within(box).getByRole("alert")).toHaveTextContent("Informe um e-mail válido");
     expect(sent.some((r) => r.path.endsWith("/subscribe"))).toBe(false);
     await userEvent.type(field, ".con");
     await userEvent.click(within(box).getByRole("button", { name: "ana@gmail.com" })); // the typo's fix
-    await userEvent.click(within(box).getByRole("button", { name: "Assinar" }));
+    await userEvent.click(within(box).getByRole("button", { name: "Inscrever-se" }));
     expect(await within(box).findByRole("status")).toHaveTextContent("ana@gmail.com foi cadastrado para receber atualizações deste projeto.");
     expect(sent.find((r) => r.path.endsWith("/subscribe"))?.body).toEqual({ email: "ana@gmail.com" });
+  });
+
+  it("signs a client up for the updates by WhatsApp, where the office has them (A47)", async () => {
+    window.history.pushState({}, "", "/casa-jardim");
+    const sent = fakeApi({
+      "GET /api/tenant": () => ({ body: TENANT }),
+      "GET /api/pages/casa-jardim": () => ({ body: { ...PAGE, whatsapp: true } }),
+      "POST /api/pages/casa-jardim/whatsapp": () => ({ status: 204 }),
+    });
+    render(<ClientApp />);
+    const box = await screen.findByRole("region", { name: "Receber atualizações" });
+    // One box, WhatsApp first: it's what clients use most.
+    expect(within(box).getByRole("radio", { name: "WhatsApp" })).toBeChecked();
+    // Each card that may change columns has its own place in the order: two with
+    // the same one swapped on every render, and the page never settled (balance.ts).
+    const order = [...document.querySelectorAll("[data-movable]")].map((card) => card.getAttribute("data-movable"));
+    expect(order.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(order).size).toBe(order.length);
+    // What they agree to: messages by WhatsApp about their project.
+    expect(within(box).getByText(/atualizações sobre seu projeto pelo WhatsApp/)).toBeInTheDocument();
+    const field = within(box).getByLabelText("Seu WhatsApp");
+    await userEvent.type(field, "(11) 3456-7890"); // a landline
+    await userEvent.click(within(box).getByRole("button", { name: "Inscrever-se" }));
+    expect(within(box).getByRole("alert")).toHaveTextContent("Informe um celular com DDD");
+    expect(sent.some((r) => r.path.endsWith("/whatsapp"))).toBe(false);
+    await userEvent.clear(field);
+    await userEvent.type(field, "(11) 98765-4321");
+    await userEvent.click(within(box).getByRole("button", { name: "Inscrever-se" }));
+    expect(await within(box).findByRole("status")).toHaveTextContent("Enviamos uma mensagem para (11) 98765-4321.");
+    expect(sent.find((r) => r.path.endsWith("/whatsapp"))?.body).toEqual({ phone: "+5511987654321" });
+  });
+
+  it("on a phone, folds the sign-up box until its title is tapped, every visit", async () => {
+    phoneViewport();
+    at("/casa-jardim", { "GET /api/pages/casa-jardim": () => ({ body: { ...PAGE, whatsapp: true } }) });
+    const box = await screen.findByRole("region", { name: "Receber atualizações" });
+    const title = within(box).getByRole("button", { name: "Receber atualizações" });
+    expect(title).toHaveAttribute("aria-expanded", "false");
+    expect(within(box).getByLabelText("Seu WhatsApp")).not.toBeVisible();
+    await userEvent.click(title);
+    expect(title).toHaveAttribute("aria-expanded", "true");
+    expect(within(box).getByRole("radio", { name: "WhatsApp" })).toBeVisible();
+    expect(within(box).getByLabelText("Seu WhatsApp")).toBeVisible();
+    await userEvent.click(title);
+    expect(within(box).getByLabelText("Seu WhatsApp")).not.toBeVisible();
+  });
+
+  it("shapes a number as it is typed, a Brazilian one and another country's", async () => {
+    at("/casa-jardim", { "GET /api/pages/casa-jardim": () => ({ body: { ...PAGE, whatsapp: true } }) });
+    const box = await screen.findByRole("region", { name: "Receber atualizações" });
+    const field = within(box).getByLabelText("Seu WhatsApp");
+    await loadPhoneFormatting(); // fetched on the field's first focus
+    await userEvent.type(field, "11987654321");
+    expect(field).toHaveValue("(11) 98765-4321");
+    await userEvent.type(field, "{Backspace}{Backspace}{Backspace}{Backspace}{Backspace}");
+    expect(field).toHaveValue("(11) 98765"); // the dash stays deleted
+    await userEvent.clear(field);
+    await userEvent.type(field, "+16506445790");
+    expect(field).toHaveValue("+1 650 644 5790");
+  });
+
+  it("on a larger screen, the sign-up box is simply open", async () => {
+    at("/casa-jardim", { "GET /api/pages/casa-jardim": () => ({ body: { ...PAGE, whatsapp: true } }) });
+    const box = await screen.findByRole("region", { name: "Receber atualizações" });
+    expect(within(box).queryByRole("button", { name: "Receber atualizações" })).toBeNull();
+    expect(within(box).getByLabelText("Seu WhatsApp")).toBeVisible();
+  });
+
+  it("offers no WhatsApp sign-up where the office doesn't have it", async () => {
+    at("/casa-jardim", { "GET /api/pages/casa-jardim": () => ({ body: PAGE }) });
+    const box = await screen.findByRole("region", { name: "Receber atualizações" });
+    expect(within(box).queryByRole("radio")).toBeNull(); // nothing to choose
+    expect(within(box).queryByLabelText("Seu WhatsApp")).toBeNull();
+    expect(within(box).getByLabelText("Seu e-mail")).toBeVisible();
+  });
+
+  it("switches between WhatsApp and email in one box, keeping what was typed", async () => {
+    window.history.pushState({}, "", "/casa-jardim");
+    const sent = fakeApi({
+      "GET /api/tenant": () => ({ body: TENANT }),
+      "GET /api/pages/casa-jardim": () => ({ body: { ...PAGE, whatsapp: true } }),
+      "POST /api/pages/casa-jardim/whatsapp": () => ({ status: 204 }),
+      "POST /api/pages/casa-jardim/subscribe": () => ({ status: 204 }),
+    });
+    render(<ClientApp />);
+    const box = await screen.findByRole("region", { name: "Receber atualizações" });
+    expect(within(box).getByLabelText("Seu e-mail")).not.toBeVisible(); // hidden until chosen
+    await userEvent.type(within(box).getByLabelText("Seu WhatsApp"), "(11) 98765");
+    await userEvent.click(within(box).getByRole("radio", { name: "E-mail" }));
+    expect(within(box).getByLabelText("Seu WhatsApp")).not.toBeVisible();
+    await userEvent.type(within(box).getByLabelText("Seu e-mail"), "ana@gmail.com");
+    await userEvent.click(within(box).getByRole("button", { name: "Inscrever-se" }));
+    expect(await within(box).findByRole("status")).toHaveTextContent("ana@gmail.com foi cadastrado");
+    // Back to WhatsApp: the number is still there, and it signs up too.
+    await userEvent.click(within(box).getByRole("radio", { name: "WhatsApp" }));
+    const phone = within(box).getByLabelText("Seu WhatsApp");
+    expect(phone).toHaveValue("(11) 98765");
+    await userEvent.type(phone, "-4321");
+    await userEvent.click(within(box).getByRole("button", { name: "Inscrever-se" }));
+    expect(await within(box).findByRole("status")).toHaveTextContent("Enviamos uma mensagem para (11) 98765-4321.");
+    expect(sent.filter((r) => r.path.endsWith("/subscribe") || r.path.endsWith("/whatsapp"))).toHaveLength(2);
   });
 
   it("names the address it sent, even if the box changed meanwhile", async () => {
@@ -165,10 +267,10 @@ describe("the client page", () => {
       ),
     );
     render(<ClientApp />);
-    const box = await screen.findByRole("region", { name: "Atualizações por e-mail" });
+    const box = await screen.findByRole("region", { name: "Receber atualizações" });
     const field = within(box).getByLabelText("Seu e-mail");
     await userEvent.type(field, "ana@gmail.com");
-    await userEvent.click(within(box).getByRole("button", { name: "Assinar" }));
+    await userEvent.click(within(box).getByRole("button", { name: "Inscrever-se" }));
     await userEvent.type(field, "x"); // while it's on its way
     answer(new Response(null, { status: 204 }));
     expect(await within(box).findByRole("status")).toHaveTextContent("ana@gmail.com foi cadastrado para receber");
@@ -178,7 +280,7 @@ describe("the client page", () => {
     // An archived one would refuse every sign-up.
     at("/casa-jardim", { "GET /api/pages/casa-jardim": () => ({ body: { ...PAGE, [state]: true } }) });
     expect(await screen.findByRole("heading", { level: 1 })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Atualizações por e-mail" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Receber atualizações" })).toBeNull();
   });
 
   it("says when a project archived since the page loaded sends no more updates", async () => {
@@ -186,9 +288,9 @@ describe("the client page", () => {
       "GET /api/pages/casa-jardim": () => ({ body: PAGE }),
       "POST /api/pages/casa-jardim/subscribe": () => ({ status: 409, body: { error: "project_archived" } }),
     });
-    const box = await screen.findByRole("region", { name: "Atualizações por e-mail" });
+    const box = await screen.findByRole("region", { name: "Receber atualizações" });
     await userEvent.type(within(box).getByLabelText("Seu e-mail"), "ana@gmail.com");
-    await userEvent.click(within(box).getByRole("button", { name: "Assinar" }));
+    await userEvent.click(within(box).getByRole("button", { name: "Inscrever-se" }));
     expect(await within(box).findByRole("alert")).toHaveTextContent("Este projeto não envia mais atualizações.");
   });
 
@@ -747,9 +849,9 @@ describe("edit mode", () => {
 
   it("in edit mode, the client's own \"Atualizações por e-mail\" box gives way", async () => {
     withRecipients([{ email: "ana@x.com", subscribed: true }]);
-    expect(await screen.findByRole("region", { name: "Atualizações por e-mail" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Receber atualizações" })).toBeInTheDocument();
     await startEditing();
-    expect(screen.queryByRole("region", { name: "Atualizações por e-mail" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Receber atualizações" })).toBeNull();
   });
 
   it("in edit mode, a page without a cover offers one in its place, cropped to 3:2", async () => {
@@ -959,6 +1061,19 @@ describe("edit mode", () => {
     await waitFor(() =>
       expect(sent.filter((r) => r.method === "POST").map((r) => r.body)).toEqual([{ row_version: 4, title: "Visita técnica" }]),
     );
+  });
+
+  it("says so when a stage would take another stage's name", async () => {
+    asStaff({
+      "GET /api/project-types": () => ({ body: { types: [], stages: [] } }),
+      "POST /api/projects/p-1/stages": () => ({ status: 409, body: { error: "stage_name_taken" } }),
+    });
+    await startEditing();
+    await userEvent.click(screen.getByRole("button", { name: "+ Adicionar etapa" }));
+    await userEvent.selectOptions(await screen.findByLabelText("Etapa"), "Etapa personalizada…");
+    await userEvent.type(screen.getByLabelText("Nome da etapa"), "levantamento{Enter}");
+    expect(await screen.findByText("Já existe uma etapa com esse nome neste projeto. Escolha outro nome.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Nome da etapa")).toHaveValue("levantamento"); // kept, to change
   });
 
   it("adds a custom stage on Enter in its name", async () => {
@@ -1705,29 +1820,6 @@ describe("edit mode", () => {
       });
     }
 
-    it("on a touch screen, says to tap rather than drop files", async () => {
-      vi.stubGlobal("matchMedia", (query: string) => ({
-        matches: query === "(pointer: coarse)",
-        addEventListener: () => {},
-        removeEventListener: () => {},
-      }));
-      asEditor();
-      await startEditing();
-      const stage = screen.getByRole("region", { name: "Levantamento" });
-      expect(await within(stage).findByLabelText("Toque para escolher arquivos")).toBeInTheDocument();
-      expect(within(stage).queryByText(/Solte arquivos/)).toBeNull();
-    });
-
-    it("opens the file chooser from a click anywhere in a stage's drop area", async () => {
-      asEditor();
-      await startEditing();
-      const stage = screen.getByRole("region", { name: "Levantamento" });
-      const input = (await within(stage).findByLabelText("escolha no computador")) as HTMLInputElement;
-      const opened = vi.spyOn(input, "click");
-      await userEvent.click(within(stage).getByText("Solte arquivos aqui ou"));
-      expect(opened).toHaveBeenCalledTimes(1);
-    });
-
     it("sends a chosen file straight to the address the app opened, then lists again", async () => {
       const { sent } = asEditor({
         "POST /api/projects/p-1/stages/2/uploads": () => ({ body: { upload_url: "https://upload.example/s1" } }),
@@ -1735,7 +1827,7 @@ describe("edit mode", () => {
       await startEditing();
       const stage = screen.getByRole("region", { name: "Levantamento" });
       const file = new File(["%PDF"], "Corte.pdf", { type: "application/pdf" });
-      await userEvent.upload(await within(stage).findByLabelText("escolha no computador"), file);
+      await userEvent.upload(await within(stage).findByLabelText("Enviar arquivos para a etapa"), file);
       expect(await screen.findByText("Arquivo enviado.")).toBeInTheDocument();
       expect(sent.find((r) => r.method === "POST" && r.path.endsWith("/uploads"))?.body).toEqual({
         row_version: 4,
@@ -1772,7 +1864,7 @@ describe("edit mode", () => {
       await startEditing();
       const stage = screen.getByRole("region", { name: "Levantamento" });
       await userEvent.upload(
-        await within(stage).findByLabelText("escolha no computador"),
+        await within(stage).findByLabelText("Enviar arquivos para a etapa"),
         new File(["%PDF"], "Corte.pdf", { type: "application/pdf" }),
       );
       await waitFor(() => expect(finish).toBeDefined());
@@ -1794,7 +1886,7 @@ describe("edit mode", () => {
       await startEditing();
       const stage = screen.getByRole("region", { name: "Levantamento" });
       const files = Array.from({ length: 150 }, (_, i) => new File(["%PDF"], `Foto ${i + 1}.pdf`, { type: "application/pdf" }));
-      await userEvent.upload(await within(stage).findByLabelText("escolha no computador"), files);
+      await userEvent.upload(await within(stage).findByLabelText("Enviar arquivos para a etapa"), files);
       await waitFor(() => expect(FakeXhr.sent).toHaveLength(3));
       const checks = sent.filter((r) => r.path.endsWith("/uploads/check")).map((r) => (r.body as { names: string[] }).names);
       expect(checks.map((names) => names.length)).toEqual([100, 50]);
@@ -1819,7 +1911,7 @@ describe("edit mode", () => {
       await startEditing();
       const stage = screen.getByRole("region", { name: "Levantamento" });
       await userEvent.upload(
-        await within(stage).findByLabelText("escolha no computador"),
+        await within(stage).findByLabelText("Enviar arquivos para a etapa"),
         new File(["%PDF"], "Corte.pdf", { type: "application/pdf" }),
       );
       expect(await within(stage).findByRole("alert")).toHaveTextContent(
@@ -1839,7 +1931,7 @@ describe("edit mode", () => {
       const stage = screen.getByRole("region", { name: "Levantamento" });
       const big = new File(["x"], "Video.mp4", { type: "video/mp4" });
       Object.defineProperty(big, "size", { value: 101 * 1024 * 1024 });
-      await userEvent.upload(await within(stage).findByLabelText("escolha no computador"), big);
+      await userEvent.upload(await within(stage).findByLabelText("Enviar arquivos para a etapa"), big);
       expect(await within(stage).findByRole("alert")).toHaveTextContent("até 100 MB");
       expect(sent.some((r) => r.method === "POST")).toBe(false);
       expect(FakeXhr.sent).toEqual([]);
@@ -1863,7 +1955,7 @@ describe("edit mode", () => {
       await startEditing();
       const stage = screen.getByRole("region", { name: "Levantamento" });
       await userEvent.upload(
-        await within(stage).findByLabelText("escolha no computador"),
+        await within(stage).findByLabelText("Enviar arquivos para a etapa"),
         new File(["%PDF"], "Planta.pdf", { type: "application/pdf" }),
       );
       const question = await screen.findByRole("alertdialog", { name: "É uma nova versão?" });
@@ -1903,7 +1995,7 @@ describe("edit mode", () => {
       const stage = screen.getByRole("region", { name: "Levantamento" });
       const big = new File(["x"], "Planta.pdf", { type: "application/pdf" });
       Object.defineProperty(big, "size", { value: 101 * 1024 * 1024 });
-      await userEvent.upload(await within(stage).findByLabelText("escolha no computador"), big);
+      await userEvent.upload(await within(stage).findByLabelText("Enviar arquivos para a etapa"), big);
       expect(await within(stage).findByRole("alert")).toHaveTextContent("Envie arquivos de até 100 MB.");
       expect(sent.some((r) => r.path.endsWith("/uploads/check"))).toBe(false);
     });
@@ -2242,8 +2334,6 @@ describe("edit mode", () => {
       await startEditing();
       const stage = screen.getByRole("region", { name: "Levantamento" });
       await within(stage).findByRole("heading", { name: "Renders" });
-      const choosers = await within(stage).findAllByLabelText("escolha no computador");
-      const area = choosers.map((c) => c.closest(".drop")).find((d) => d && !d.classList.contains("drop--section"))!;
       for (const picture of document.querySelectorAll(".file__thumb img")) {
         expect(picture).toHaveAttribute("draggable", "false"); // a drag on it is the card's
       }
@@ -2253,18 +2343,16 @@ describe("edit mode", () => {
       fireEvent.dragStart(card("Planta.pdf").querySelector(".file__thumb") ?? card("Planta.pdf"), {
         dataTransfer: fromPage,
       });
-      for (const target of [stage, area]) {
-        fireEvent.dragOver(target, { dataTransfer: fromPage });
-        fireEvent.drop(target, { dataTransfer: fromPage });
-      }
+      fireEvent.dragOver(stage, { dataTransfer: fromPage });
+      fireEvent.drop(stage, { dataTransfer: fromPage });
       fireEvent.dragEnd(card("Planta.pdf"), { dataTransfer: fromPage });
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(sent.some((r) => r.path.endsWith("/uploads"))).toBe(false);
       // From the computer (no drag began on the page): uploaded as before.
       const fromComputer = Object.assign(dragData(), { files: [new File(["%PDF"], "Corte.pdf", { type: "application/pdf" })] });
       fromComputer.setData("Files", "");
-      fireEvent.dragOver(area, { dataTransfer: fromComputer });
-      fireEvent.drop(area, { dataTransfer: fromComputer });
+      fireEvent.dragOver(stage, { dataTransfer: fromComputer });
+      fireEvent.drop(stage, { dataTransfer: fromComputer });
       expect(await screen.findByText("Arquivo enviado.")).toBeInTheDocument();
       expect(sent.find((r) => r.path.endsWith("/uploads"))?.body).toMatchObject({ name: "Corte.pdf" });
     });
@@ -2338,7 +2426,7 @@ describe("edit mode", () => {
       expect(sent.some((r) => r.path.endsWith("/folders"))).toBe(false);
     });
 
-    it("shows an empty section only in edit mode, with a drop area that sends into it", async () => {
+    it("shows an empty section only in edit mode, with a chooser that sends into it", async () => {
       const { sent } = asEditor({
         "GET /api/pages/casa-jardim/files": () => ({ body: withSection() }),
         "POST /api/projects/p-1/stages/2/uploads/check": () => ({ body: { matches: [] } }),
@@ -2350,16 +2438,15 @@ describe("edit mode", () => {
       await startEditing();
       expect(await within(stage).findByRole("heading", { name: "Plantas" })).toBeInTheDocument();
       expect(within(stage).getByText(/Nenhum arquivo nesta seção ainda/)).toBeInTheDocument();
-      // Each section is a box with its drop area inside; the stage's own drop area comes last.
+      // Each section is a box with its chooser inside; the stage's own comes last.
       await waitFor(() => expect(document.getElementById("up-2")).not.toBeNull()); // loads on its own
-      const ownDrop = document.getElementById("up-2")!; // the stage's own drop area
+      const ownDrop = document.getElementById("up-2")!; // the stage's own chooser
       const heading = within(stage).getByRole("heading", { name: "Plantas" });
       expect(ownDrop.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
       const box = heading.closest("details")!;
       expect(box).toHaveAttribute("open"); // open at first, folds from its title
       expect(box).toContainElement(within(stage).getByLabelText("Enviar arquivos para a seção Plantas"));
       expect(box).not.toContainElement(ownDrop);
-      expect(within(box).getByText(/Os arquivos entram na seção “Plantas”/)).toBeInTheDocument();
       await userEvent.upload(
         within(stage).getByLabelText("Enviar arquivos para a seção Plantas"),
         new File(["%PDF"], "Corte.pdf", { type: "application/pdf" }),
@@ -2420,7 +2507,7 @@ describe("edit mode", () => {
     it("shows neither to someone viewing as the client", async () => {
       asEditor();
       await screen.findByRole("button", { name: "Abrir Planta.pdf" });
-      expect(screen.queryByLabelText("escolha no computador")).toBeNull();
+      expect(screen.queryByLabelText("Enviar arquivos para a etapa")).toBeNull();
       expect(screen.queryByRole("button", { name: "Ações para Planta.pdf" })).toBeNull();
     });
   });

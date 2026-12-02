@@ -19,6 +19,7 @@ import { useBalancedColumns } from "./balance";
 import { dropTarget, placeId, startDrag, type DraggedFile, type DropPlace } from "./fileDrag";
 import { CommentIcon, CommentListsProvider, StageComments, fileThread, useCommentList } from "./Comments";
 import { Subscribe } from "./Subscribe";
+import { useNarrow } from "./narrow";
 import { UpdatesBell } from "./Updates";
 import type { StageEditParts } from "./StageEditing";
 import {
@@ -431,19 +432,6 @@ function countFiles(files: StageFiles | undefined): number {
   return files?.groups.reduce((sum, group) => sum + group.files.length, 0) ?? 0;
 }
 
-function useNarrow(): boolean {
-  const query = "(max-width: 760px)";
-  const [narrow, setNarrow] = useState(() => window.matchMedia?.(query).matches ?? false);
-  useEffect(() => {
-    const list = window.matchMedia?.(query);
-    if (!list) return;
-    const change = () => setNarrow(list.matches);
-    list.addEventListener("change", change);
-    return () => list.removeEventListener("change", change);
-  }, []);
-  return narrow;
-}
-
 /** Three joined dots: sharing. */
 function ShareIcon() {
   return (
@@ -697,7 +685,7 @@ function MeetingCard({ page, slug, onEdit }: { page: Page; slug: string; onEdit?
       {meeting && (
         <div className="meeting-actions">
           {meeting.link && (
-            <a className="cbtn" href={meeting.link} target="_blank" rel="noopener noreferrer">
+            <a className="b b--small b--primary" href={meeting.link} target="_blank" rel="noopener noreferrer">
               {t("page.joinMeeting")}
             </a>
           )}
@@ -751,7 +739,7 @@ function Stage({
 }: {
   page: Page;
   index: number;
-  comments?: ReactNode; // its conversation (A49), while comments are on
+  comments?: ReactNode; // its conversation (A49)
   onShare?: () => void; // "Compartilhar arquivos" with this stage's files ticked
   open: boolean;
   onToggle: () => void;
@@ -1215,10 +1203,10 @@ export function ProjectPage({
   // sections', which the "+" card opens.
   const chooserId = (i: number, section: string | null) =>
     section === null ? `up-${i + 1}` : `up-${i + 1}-s${sections[i]!.indexOf(section)}`;
-  // The "+" card offers comparisons, a feature switched on per office (A40, A46).
-  // With it, the stage and its sections take dropped files themselves, in place
-  // of their drop areas.
-  const plusCard = (i: number) => canEdit && !unreadable(i) && (page.features ?? []).includes("before_after");
+  // The "+" card offers uploads and comparisons (A46). With it, the stage and its
+  // sections take dropped files themselves, in place of their drop areas; a stage
+  // that can't be read keeps its drop area.
+  const plusCard = (i: number) => canEdit && !unreadable(i);
   // The share panel: undefined while closed; null opened above the stages, or
   // the row of the stage it was opened from.
   const [shareFrom, setShareFrom] = useState<number | null | undefined>(undefined);
@@ -1289,12 +1277,13 @@ export function ProjectPage({
         <MeetingCard page={page} slug={slug} onEdit={canEdit ? () => setOpenEditor("meet") : undefined} />
       )}
     </div>,
-    // Clients add themselves to the emails (A32); not in edit mode, not when done
-    // or archived (the server would refuse every sign-up).
+    // Clients add themselves to the updates, by email (A32) or, where the office
+    // has it, WhatsApp (A47); not in edit mode, not when done or archived (the
+    // server would refuse every sign-up).
     ...(!canEdit && !page.completed && !page.archived
       ? [
           <div key="subscribe" data-movable="1">
-            <Subscribe slug={slug} />
+            <Subscribe slug={slug} whatsapp={page.whatsapp} />
           </div>,
         ]
       : []),
@@ -1494,7 +1483,7 @@ export function ProjectPage({
               }}
               onShare={canShare && !canEdit ? () => setShareFrom(i) : undefined}
               comments={
-                // Comments are switched on per office (A40, A49): null from the API while off.
+                // Its conversation (A49), once the stage's files have come.
                 filesFor(stageFiles, i + 1).files?.comments != null && (
                   <StageComments
                     slug={slug}

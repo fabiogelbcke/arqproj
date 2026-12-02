@@ -19,6 +19,143 @@ a new entry too.
 
 ---
 
+## 2026-12-02 — A42: a proposal's location and area, and archiving proposals
+
+**Was:** a proposal named only the client; the Propostas tab listed every
+proposal under "Ativas", "Aceitas" or "Recusadas" for good, and "Recusada" was
+the only way to put one away, which also says the client declined.
+
+**Now:** a proposal may name the work's location and area (both optional,
+prefilled from the project's details), one line under the client's name.
+"Arquivar" puts any proposal under "Arquivadas (n)" without changing its
+outcome; one not accepted is offline for clients until "Desarquivar".
+
+**Why:** Fabio, 2 Dec 2026: offices write the place and the metragem in their
+proposals, and old proposals clutter the tab whether or not they were declined.
+Asked whether archiving should be a separate outcome or just out of sight, he
+chose separate from "Recusada"; taking the link offline was his suggestion, for
+proposals that never got an answer.
+
+## 2026-11-29 — A42, A46, A49: proposals, before-and-after and comments for every office
+
+**Was:** each was behind its own feature (A40), off until the operator dashboard
+switched it on for an office. Without `proposals` there was no Propostas tab, no
+proposal buttons on the proposal page and no "Dados para propostas", and the
+proposal API answered `feature_off`. Without `before_after` a comparison's two
+images were plain files, a stage kept its drop areas and had no "+" card, the
+portfolio had no "Antes e depois", and a portfolio pair already made showed as
+two photos. Without `comments` nothing of them showed, the API refused them, and
+a public page's list of files was kept in the browser for two minutes (A10).
+
+**Now:** every office has all three; nothing to switch on. The `Feature` enum
+loses `proposals`, `before_after` and `comments`, and the operator dashboard's
+"Funções em teste" lists only the ones left. What the "on" state did is what
+every office gets: the "+" card in place of the drop areas (a stage whose folder
+can't be read keeps its drop area), and a page's list of files, which carries
+its comments, never kept in the browser, so a file added in Drive shows at once
+for everyone (A10). A tenant row still naming one of the three is ignored, as
+A40 says, so no migration.
+
+**Why:** Fabio, 29 Nov 2026 ("we might be ready to remove some things from behind
+feature flags"), chose these three to come out from behind their flags.
+`project_members`, `cover_band` and `whatsapp_updates` stay behind theirs.
+
+---
+
+## 2026-11-29 — A47: the sign-up box folds on phones; "Inscrever-se"; no "do Unio"
+
+**Was:** the "Receber atualizações" box was always open; its button said
+"Assinar"; the WhatsApp intro said "Receba uma mensagem do Unio pelo WhatsApp
+quando houver arquivos novos, mudança de etapa ou reunião marcada.", naming
+Unio for Meta's opt-in rules (the entry below).
+
+**Now:** on a phone the box starts folded, every visit, and its title opens it.
+The button says "Inscrever-se". The intros say "Inscreva-se para receber
+atualizações sobre seu projeto pelo WhatsApp. Não enviaremos spam." (and "…por
+e-mail…").
+
+**Why:** Fabio, 29 Nov 2026: on a phone the box sits between the meeting and
+the files; "Assinar" can read as a paid subscription; and clients know the
+office, not Unio, so the name confused more than it explained. Accepted: the
+sign-up no longer names the sender; "pelo WhatsApp" stays, and the welcome
+message that follows at once names the project and the office.
+
+---
+
+## 2026-11-29 — A47: one "Receber atualizações" box, WhatsApp first
+
+**Was:** the client's page had two boxes, "Atualizações por e-mail" and, in
+offices with WhatsApp, "Atualizações pelo WhatsApp" after it.
+
+**Now:** one box, "Receber atualizações", with a WhatsApp / E-mail switch,
+WhatsApp chosen first. Each keeps what was typed when the client switches, and a
+client can sign up for both. Offices without WhatsApp show the email form alone,
+under the same title. The WhatsApp form loses its consent line ("Ao assinar, você
+concorda em receber mensagens automáticas do Unio pelo WhatsApp… responda
+SAIR"): its intro says "Receba uma mensagem do Unio pelo WhatsApp quando…",
+which keeps what Meta asks of an opt-in (that it is WhatsApp, and from whom), and
+the welcome and every update say how to stop.
+
+**Why:** Fabio, 29 Nov 2026: two near-identical boxes in a row took room and
+left clients wondering whether to fill in both; WhatsApp first because it's what
+clients use most.
+
+---
+
+## 2026-11-26 — A48: reminders reworded for Meta, no "responda SAIR", a map for meetings with a place
+
+**Was:** two reminder templates, "Olá! Lembrete da reunião {{1}} do projeto
+{{2}}, do {{3}}: {{4}}." and "…começa às {{4}}.", each with the updates' footer;
+a meeting's place showed only in the email ("Local: …").
+
+**Now:** "Olá! Este é um lembrete da reunião {{1}} do projeto {{2}}, de {{3}},
+marcada para {{4}}. Os detalhes estão na página do projeto." and "Olá! A reunião
+{{1}} do projeto {{2}}, de {{3}}, começa às {{4}}. Use o botão abaixo para
+entrar.", without the footer. A day's reminder for a meeting with a place uses a
+third template, `unio_lembrete_local` ("…marcada para {{4}}, em {{5}}…"), whose
+"Ver no mapa" opens Google Maps searching the place as the office typed it; the
+email gets the same link.
+
+**Why:** Meta refused the day's text (a variable at its end, two separated by
+": ", four variables in seven words). Fabio, 26 Nov 2026: "de" rather than "do
+{{3}}", the footer on the welcome and updates only (A47), and a map for
+meetings with a location. A template's buttons are fixed, so the map needs its
+own template. The search uses the place as typed: an address finds it, "Sala 2"
+does not, which was accepted.
+
+---
+
+## 2026-11-26 — A47: the WhatsApp texts reworded for Meta; "responda SAIR" on the welcome and updates
+
+**Was:** the update read "Olá! Você tem novidades no projeto {{project}}, do
+{{office}}: {{news}}.", the question "Olá! O {{office}} cadastrou…", and every
+message was to say how to stop.
+
+**Now:** "Olá! O projeto {{project}}, de {{office}}, foi atualizado. O que
+mudou: {{news}}. Confira os detalhes na página do projeto."; the welcome
+"Olá! Cadastro confirmado: você vai receber aqui as atualizações do projeto
+{{project}}, de {{office}}, sobre arquivos, etapas e reuniões."; the question
+"Olá! {{office}} cadastrou este número para receber as atualizações do projeto
+{{project}} pelo WhatsApp. Confirma que deseja receber?". The templates are
+`unio_projeto_atualizado`, `unio_projeto_atualizado_reuniao`,
+`unio_cadastro_confirmado` and `unio_confirmar_cadastro`. The footer "Para não
+receber mais estas mensagens, responda SAIR." goes on the welcome and the
+updates only.
+
+**Why:** creating the templates (26 Nov 2026), Meta refused a body ending in a
+variable or with two variables separated only by punctuation, which the update
+had. The other wording and the footer's place are Fabio's, the same day: the
+welcome and the updates are what a client gets most, where a way out heads off
+blocks and reports; the question has its "Não quero". Replying SAIR works on any
+message. A first rewording ("Olá! Você tem novidades no projeto…",
+the welcome and the question nearly as before) passed those rules, but Meta's
+automatic check put all four in Marketing, about 9× the price and capped per
+person, though they are notices of the client's own project. Reworded after
+Meta's Utility examples (an update to a subscribed service, an opt-in
+confirmed) under new names, so each is reviewed afresh.
+
+---
+
 ## 2026-11-21 — A31: hidden files go into an `_arquivados` folder, names unchanged
 
 **Was:** "Ocultar do cliente" renamed every version of a file with a leading
@@ -135,6 +272,30 @@ because they have no site) and a redirect to the painel sign-in (a login the
 office's clients can't use). Unio's home still shows there when the office can't
 be read, so the address always answers.
 
+## 2026-11-10 — A48: meeting reminders; A12's windows and A47's resend become settings
+
+**Was:** clients heard of a meeting only when it was scheduled or changed, in
+that batch's email or WhatsApp message. The quiet period and the maximum hold
+were fixed in the code at 45 minutes and 2 hours (A12 said "configurable per
+office", never built), as was the 3 days before an unanswered WhatsApp question
+is asked again (A47), and every kind of news went by WhatsApp.
+
+**Now:** reminders by email and WhatsApp on the meeting's day at 8:30, at 18:00
+the evening before for a meeting starting before 9:30, and 30 minutes before a
+video meeting with an "Entrar na reunião" button. These times, the batching
+windows, the resend wait and which news goes by WhatsApp are one Unio-wide
+setting in the operator dashboard's "Configurações" → "Avisos".
+
+**Why:** Fabio asked for reminders (9 Nov 2026): 8:30 for both kinds, plus 30
+minutes before for video. "Before 8:30 → evening before" was Claude's, widened
+to "less than an hour after 8:30" while building: the pass runs every 10
+minutes, so a meeting at 8:40 would otherwise be reminded at its start or after
+it. Fabio asked for the times to be changeable from the admin panel without
+Meta's approval, which covers only the templates' fixed text. Unio-wide, not
+per office: one place to tune during the pilot; per office can follow.
+
+---
+
 ## 2026-11-10 — A49: comments on files and stages
 
 **Was:** comments and approvals were explicitly deferred from the pilot (plan
@@ -178,6 +339,21 @@ cost of the CDN: a photo removed, or a portfolio unpublished, can still be
 served from it for up to a day, at an address no longer linked anywhere (Fabio
 accepted, 10 Nov 2026). Purging the CDN on removal can come if that matters.
 
+## 2026-11-10 — A45: joining portfolio pieces asks before it discards their words
+
+**Was:** "Agrupar em projeto", "Adicionar a…" and dropping a piece in the middle
+of another joined them at once. The target keeps its own title, place, year,
+description, sheet and credits; the words the others had for those went with
+them, silently and for good.
+
+**Now:** when joining would discard any of the others' words, a confirmation
+names them ("Serão descartados o título de “Loja Centro”.") and starts on
+Cancelar. Joining pieces whose words simply move to the target still happens at
+once. What the server keeps is unchanged.
+
+**Why:** the overnight audit (issue #210) found that a drop a little off a
+tile's edge merged two works irreversibly, deleting the dragged one's texts.
+
 ## 2026-11-10 — A23, A33: Alinea's primary address is `alinea.myunio.app` (changed 25 Oct 2026, recorded now)
 
 **Was:** Alinea was served on its own domain, `alineaarquitetos.com`, as the one
@@ -195,6 +371,24 @@ overnight audit of 10 Nov 2026 (issue #210) found the drift. A12's "configurable
 per office" was corrected in the same change to the pilot's fixed timings (the per-office
 setting was already recorded as deferred in section 24), and A33's "hosting region
 is still open" to `us-east1` (A16): corrections, not changes.
+
+## 2026-11-10 — A30: the one-release shims of independent stages removed
+
+**Was:** when stages became independent (23 Oct 2026, section 10), the previous
+`POST /api/projects/{id}/progress` route and the `current_position` and
+`current_stage_title` fields of the project list and the page kept working "for
+one release", for a tab still running the previous build during a deploy (A30).
+
+**Now:** they are gone. A30 itself is unchanged: an API change stays compatible
+with the previous release only.
+
+**Why:** many releases have passed, so no open tab can still run that build, and
+the staff app had stopped reading the fields (only test fixtures still set them).
+Issue #210 ("Rigidity") listed them as dead code; Fabio's rule while every
+office's data is test data is no compatibility shims. The database column
+`projects.current_position` is not part of this: a separate pull request drops
+it with a migration. `POST /api/projects/{id}/publish` stays: A35 keeps it, unused, for
+when drafts return.
 
 ## 2026-11-10 — A46: with comparisons on, the whole stage takes dropped files
 
@@ -233,6 +427,40 @@ and the page's policy stays strict. The cut at 820 px rather than at phones
 beside the logo and the sections overflow the header, which does not wrap.
 
 ---
+
+## 2026-11-10 — A47: a choice made after SAIR counts for its project only
+
+**Was:** signing up again on a project page, or tapping "Quero receber", lifted
+a number's SAIR for every project of every office.
+
+**Now:** SAIR stays in force everywhere except the project the client chose
+again, dated by when they chose it. The shared SAIR list keeps only the date of
+the latest SAIR; each project's number keeps the date of its latest choice.
+
+**Why:** a page sign-up needs no confirmation from the number (as with email,
+A32), so anyone with a page's link could type a number that had replied SAIR and
+restart messages from every office's projects. Found in the review of PR #184.
+
+---
+
+## 2026-11-09 — A47: the WhatsApp texts after Fabio's answers
+
+
+**Was:** an update linked the page at the end of its text, listed the first
+three stages that changed and "e mais N etapas", and dated meetings "12/11 às
+14h". A number staff added got the "Quero receber" question once; with no
+answer, nothing more was sent. The automatic reply pointed to the project page.
+
+**Now:** the update starts "Olá! Você tem novidades no projeto…", lists every
+stage, dates meetings "quinta, 12/11, às 14:00", and links the page through an
+"Abrir o projeto" button, plus "Adicionar à agenda" when a meeting was scheduled
+or changed. An unanswered question goes once more after 3 days. The automatic
+reply gives the office's contacts.
+
+**Why:** Fabio's answers to the questions in the partners' review document
+(9 Nov 2026). Updates can't go without the client's yes, so an unanswered
+question would otherwise leave the client without them for good; one resend, not
+more, because repeated messages lead to blocks, and blocks cost the number.
 
 ## 2026-11-09 — A45: the image is the atom; the tab in sections by type; one dialog per drop
 

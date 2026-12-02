@@ -9,8 +9,8 @@ import pytest
 from sqlalchemy import text
 
 from backend.identity.models import Role
-from backend.proposals.content import ProposalContent, in_words, money
-from backend.proposals.pdf import render
+from backend.proposals.content import ProposalContent, area_text, in_words, money
+from backend.proposals.pdf import render, work_line
 from backend.tenancy.models import Locale
 from backend.tests import test_office
 from backend.tests.test_office import ALINEA, NORTE, PNG, sign_in_as
@@ -20,17 +20,9 @@ office_owner = test_office.owner  # fixtures
 
 
 @pytest.fixture
-async def owner(office_owner, db_session):
-    """Alinea's owner, with proposals switched on for the office (A40)."""
-    await switch_on(db_session)
+async def owner(office_owner):
+    """Alinea's owner."""
     return office_owner
-
-
-async def switch_on(db, slug="alinea"):
-    await db.execute(
-        text("UPDATE tenants SET features = features || '{proposals}' WHERE slug = :s"),
-        {"s": slug},
-    )
 
 
 pytestmark = pytest.mark.anyio
@@ -159,6 +151,83 @@ async def test_the_propostas_tab_lists_open_accepted_and_declined_proposals(
     assert reopened.status_code == 200, reopened.text
     listed = (await client.get("/api/proposals", headers=owner)).json()
     assert {row["name"]: row["state"] for row in listed}["Casa do Lago"] == "open"
+
+
+async def archived(client, headers, project_id, value=True):
+    return await client.put(
+        f"/api/projects/{project_id}/proposal-archived", json={"archived": value}, headers=headers
+    )
+
+
+async def seen_by_a_client(client, path):
+    """The answer without the staff session, which stays for what follows."""
+    kept = list(client.cookies.jar)
+    client.cookies.clear()
+    try:
+        return (await client.get(path, headers=ALINEA)).status_code
+    finally:
+        for cookie in kept:
+            client.cookies.jar.set_cookie(cookie)
+
+
+def states(listed):
+    return {row["name"]: (row["state"], row["archived"]) for row in listed}
+
+
+async def test_archiving_puts_a_proposal_away_and_takes_its_page_offline(client, db_session, owner):
+    """ "Arquivar" (2 Dec 2026): apart from accepting or declining. A proposal not
+    accepted is offline for clients until "Desarquivar"; staff still see it."""
+    await make_proposal(db_session)
+    garden = await casa_jardim(client)
+    assert (await save(client, owner, garden["id"])).status_code == 201
+    assert await seen_by_a_client(client, "/api/pages/casa-jardim") == 200
+
+    assert (await archived(client, owner, garden["id"])).status_code == 204
+    assert (await archived(client, owner, garden["id"])).status_code == 204  # twice: the same
+    listed = (await client.get("/api/proposals", headers=owner)).json()
+    assert states(listed)["Casa Jardim"] == ("open", True)
+    # (The page's shell answers from the same lookup; it needs the built app.)
+    for path in ("/api/pages/casa-jardim", "/api/pages/casa-jardim/proposal.pdf"):
+        assert await seen_by_a_client(client, path) == 404, path
+    assert (await client.get("/api/pages/casa-jardim", headers=owner)).status_code == 200
+
+    assert (await archived(client, owner, garden["id"], False)).status_code == 204
+    listed = (await client.get("/api/proposals", headers=owner)).json()
+    assert states(listed)["Casa Jardim"] == ("open", False)
+    assert await seen_by_a_client(client, "/api/pages/casa-jardim") == 200
+
+
+async def test_an_archived_accepted_proposal_keeps_the_projects_page(client, db_session, owner):
+    await make_proposal(db_session)
+    garden = await casa_jardim(client)
+    await save(client, owner, garden["id"])
+    assert (await accept(client, owner, garden["id"])).status_code == 200
+    assert (await archived(client, owner, garden["id"])).status_code == 204
+    listed = (await client.get("/api/proposals", headers=owner)).json()
+    assert states(listed)["Casa Jardim"] == ("accepted", True)
+    assert await seen_by_a_client(client, "/api/pages/casa-jardim") == 200
+
+
+async def test_accepting_an_archived_proposal_brings_it_back(client, db_session, owner):
+    await make_proposal(db_session)
+    garden = await casa_jardim(client)
+    await save(client, owner, garden["id"])
+    await archived(client, owner, garden["id"])
+    assert (await accept(client, owner, garden["id"])).status_code == 200
+    listed = (await client.get("/api/proposals", headers=owner)).json()
+    assert states(listed)["Casa Jardim"] == ("accepted", False)
+    assert await seen_by_a_client(client, "/api/pages/casa-jardim") == 200
+
+
+async def test_only_a_proposal_is_archived_here(client, db_session, owner):
+    """A project that never was a proposal, or another office's, isn't found."""
+    garden = await casa_jardim(client)  # an active project with no proposal
+    assert (await archived(client, owner, garden["id"])).status_code == 404
+    await make_proposal(db_session)
+    norte = await sign_in_as(
+        client, db_session, "dona@norte.example", Role.OWNER, host=NORTE, slug="norte"
+    )
+    assert (await archived(client, norte, garden["id"])).status_code == 404
 
 
 async def test_a_proposal_never_saved_cant_be_accepted(client, db_session, owner):
@@ -534,68 +603,24 @@ async def test_another_offices_staff_never_reach_a_proposal(client, db_session, 
     norte = await sign_in_as(
         client, db_session, "dona@norte.example", Role.OWNER, host=NORTE, slug="norte"
     )
-    await switch_on(db_session, "norte")  # refused for its isolation, not its switch
     for path in ("proposal", "proposals/1/pdf"):
         response = await client.get(f"/api/projects/{found['id']}/{path}", headers=norte)
         assert response.status_code == 404, path
     assert (await save(client, norte, found["id"])).status_code == 404
 
 
-async def test_an_office_without_the_feature_makes_no_proposals(client, db_session, office_owner):
-    """Off by default (A40): creation refuses "Nova proposta", the generator and
-    the office's presets answer `feature_off`; the client page still shows what
-    was made while it was on."""
-    refused = await create(client, office_owner, proposal=True)
-    assert (refused.status_code, refused.json()["error"]) == (409, "feature_off")
-    found = await casa_jardim(client)
-    for method, path, body in (
-        ("GET", f"/api/projects/{found['id']}/proposal", None),
-        ("POST", f"/api/projects/{found['id']}/proposals", content()),
-        ("POST", f"/api/projects/{found['id']}/accept-proposal", {"row_version": 1}),
-        ("PUT", "/api/proposal-presets", {"services": []}),
-        ("PATCH", "/api/proposal-defaults", {"intro": "Olá."}),
-    ):
-        answer = await client.request(method, path, json=body, headers=office_owner)
-        assert (answer.status_code, answer.json()["error"]) == (409, "feature_off"), path
-
-    await switch_on(db_session)
-    await make_proposal(db_session)
-    assert (await save(client, office_owner, found["id"])).status_code == 201
-    assert (await accept(client, office_owner, found["id"])).status_code == 200
-    await db_session.execute(text("UPDATE tenants SET features = '{}'"))
-    page = (await client.get("/api/pages/casa-jardim", headers=ALINEA)).json()
-    assert page["proposal_url"]  # a link already sent keeps working
-
-
-async def test_without_the_feature_the_office_api_leaves_out_what_proposals_print(
-    client, db_session, office_owner
-):
-    await switch_on(db_session)
-    await client.patch("/api/office", json={"city": "Joinville"}, headers=office_owner)
-    await db_session.execute(text("UPDATE tenants SET features = '{}'"))
-    office = (await client.get("/api/office", headers=office_owner)).json()
-    assert office["city"] == ""  # kept, but not shown while switched off
-    refused = await client.patch("/api/office", json={"city": "Blumenau"}, headers=office_owner)
-    assert (refused.status_code, refused.json()["error"]) == (409, "feature_off")
-    renamed = await client.patch("/api/office", json={"name": "Alinea"}, headers=office_owner)
-    assert renamed.status_code == 200  # the rest of the office's settings as before
-    await switch_on(db_session)
-    office = (await client.get("/api/office", headers=office_owner)).json()
-    assert office["city"] == "Joinville"
-
-
 async def test_the_page_knows_the_office_features(client, db_session, office_owner):
-    """The staff bar's "Proposta" needs `proposals`; a client's page shows its
-    office's features too (the cover band), so anyone's page carries them."""
+    """A client's page shows its office's features (the cover band), so anyone's
+    page carries them; a feature every office now has (`proposals`), still named
+    in the office's row, is ignored (A40)."""
     await casa_jardim(client)
     page = (await client.get("/api/pages/casa-jardim", headers=office_owner)).json()
     assert page["features"] == []
-    await switch_on(db_session)
     await db_session.execute(
-        text("UPDATE tenants SET features = features || '{cover_band}' WHERE slug = 'alinea'")
+        text("UPDATE tenants SET features = '{proposals,cover_band}' WHERE slug = 'alinea'")
     )
     page = (await client.get("/api/pages/casa-jardim", headers=office_owner)).json()
-    assert page["features"] == ["cover_band", "proposals"]
+    assert page["features"] == ["cover_band"]
     assert "features" not in page["staff"]  # the page's, not the staff view's
 
 
@@ -676,6 +701,48 @@ async def test_the_page_shows_the_proposal_with_its_amounts_written_out(client, 
     assert shown["not_included"] == ["Projeto estrutural", "Projeto de paisagismo"]
 
 
+async def test_a_new_proposal_takes_the_projects_location_and_area(client, db_session, owner):
+    from backend.tests.test_page_edit import edit
+
+    await edit(
+        client,
+        owner,
+        "PATCH",
+        "/content",
+        details=[
+            {"key": "location", "value": "Rua das Araucárias, 45 – Joinville"},
+            {"key": "built_area", "value": "212,5"},
+        ],
+    )
+    await make_proposal(db_session)
+    found = await casa_jardim(client)
+    first = (await client.get(f"/api/projects/{found['id']}/proposal", headers=owner)).json()
+    assert (first["start"]["location"], first["start"]["area"]) == (
+        "Rua das Araucárias, 45 – Joinville",
+        212.5,
+    )
+
+
+async def test_location_and_area_are_optional_and_shown_under_the_client(client, db_session, owner):
+    await make_proposal(db_session)
+    found = await casa_jardim(client)
+    assert (await save(client, owner, found["id"])).status_code == 201
+    shown = (await client.get("/api/pages/casa-jardim", headers=ALINEA)).json()["proposal"]
+    assert shown["work_line"] == ""
+
+    saved = await save(client, owner, found["id"], location=" Joinville ", area=1250.5)
+    assert saved.status_code == 201, saved.text
+    shown = (await client.get("/api/pages/casa-jardim", headers=ALINEA)).json()["proposal"]
+    assert shown["work_line"] == "Local: Joinville · Área:\u00a01.250,5\u00a0m²"
+
+
+@pytest.mark.parametrize("area", [0, -3, "muito", 10_000_000_000])
+async def test_an_area_that_isnt_one_is_refused(client, db_session, owner, area):
+    await make_proposal(db_session)
+    found = await casa_jardim(client)
+    assert (await save(client, owner, found["id"], area=area)).status_code == 422
+
+
 # -- presets and defaults -------------------------------------------------------------
 
 
@@ -690,6 +757,34 @@ async def test_the_offices_services_replace_the_built_in_ones_until_emptied(clie
     assert emptied.json()[0]["title"] == "Briefing"  # the built-in list again
 
 
+async def test_two_saves_of_the_offices_services_take_turns(client, db_session, owner):
+    """Each save replaces the whole list. Two at once would each insert theirs
+    after the other's delete, and the second would break the one-service-per-place
+    rule (0057); so a save waits for one already under way, then replaces its list."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from backend.tests.conftest import TEST_DATABASE_URL
+    from backend.web.proposals import _LOCK_PRESETS
+
+    alinea = await db_session.scalar(text("SELECT id FROM tenants WHERE slug = 'alinea'"))
+    mine = [{"title": "Consultoria", "description": "Uma visita."}]
+    other = create_async_engine(TEST_DATABASE_URL)
+    try:
+        async with other.connect() as saving, saving.begin():
+            await saving.execute(_LOCK_PRESETS, {"tenant": str(alinea)})  # a save under way
+            second = asyncio.create_task(
+                client.put("/api/proposal-presets", json={"services": mine}, headers=owner)
+            )
+            await asyncio.sleep(1)
+            assert not second.done()  # waiting for the first
+        saved = await asyncio.wait_for(second, 10)
+    finally:
+        await other.dispose()
+    assert (saved.status_code, saved.json()) == (200, mine)
+
+
 async def test_an_offices_presets_and_defaults_are_its_own(client, db_session, owner):
     await client.put(
         "/api/proposal-presets",
@@ -700,7 +795,6 @@ async def test_an_offices_presets_and_defaults_are_its_own(client, db_session, o
     norte = await sign_in_as(
         client, db_session, "dona@norte.example", Role.OWNER, host=NORTE, slug="norte"
     )
-    await switch_on(db_session, "norte")  # refused for its isolation, not its switch
     norte_project = (await client.get("/api/projects", headers=NORTE)).json()[0]
     start = (
         await client.get(f"/api/projects/{norte_project['id']}/proposal", headers=norte)
@@ -752,6 +846,30 @@ def test_the_pdf_says_what_the_proposal_holds():
         "ALINEA",  # no logo: the office's name at the top
     ):
         assert expected in drawn, expected
+
+
+def test_the_pdf_names_the_works_location_and_area_when_given():
+    bare = ProposalContent.model_validate(content())
+    assert work_line(bare, Locale.PT_BR) == ""
+    given = ProposalContent.model_validate(content(location="Joinville", area=380))
+    pdf = render(
+        given, office_name="Alinea", project_name="Casa Jardim", logo=None, locale=Locale.PT_BR
+    )
+    assert "Local: Joinville · Área: 380 m²" in pdf_text(pdf)
+    only_area = ProposalContent.model_validate(content(area=85.5))
+    assert work_line(only_area, Locale.EN) == "Area:\u00a085.5\u00a0m²"
+
+
+@pytest.mark.parametrize(
+    ("area", "pt", "en"),
+    [
+        (380, "380 m²", "380 m²"),
+        (1250.5, "1.250,5 m²", "1,250.5 m²"),
+        (12.25, "12,25 m²", "12.25 m²"),
+    ],
+)
+def test_areas_are_written_as_people_write_them(area, pt, en):
+    assert (area_text(area, Locale.PT_BR), area_text(area, Locale.EN)) == (pt, en)
 
 
 def test_the_pdf_draws_any_text_and_survives_a_broken_logo():

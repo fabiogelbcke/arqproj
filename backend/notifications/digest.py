@@ -4,8 +4,9 @@ into one email, sent once things have been quiet.
 Each maintenance pass, for each published project:
 
 1. Changes not yet in an email (all but notes, A32) join the project's open batch.
-2. The batch is due 45 minutes after its last change, or 2 hours after its first.
-   A change made between two passes, before the batch came due, joins it first.
+2. The batch is due 45 minutes after its last change, or 2 hours after its first
+   (by default: "Configurações" → "Avisos" sets both, A48). A change made
+   between two passes, before the batch came due, joins it first.
 3. Just before sending: the project must still be published, files must still be
    on its page and unchanged for a minute (section 11's settling check), and the
    address still subscribed; outside production, only the office's own staff.
@@ -13,6 +14,8 @@ Each maintenance pass, for each published project:
    Nothing left to say, or nobody to say it to: the batch is dropped.
 4. One email per address, each with its own idempotency key and recorded as sent,
    so a retry never sends twice. A failure is retried on the next pass.
+5. The same news as one WhatsApp message to each subscribed number, in offices
+   with WhatsApp (A47, whatsapp_updates.py).
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.comments.threads import office_said, still_said
+from backend.notifications import whatsapp_updates
 from backend.notifications.email import Email, EmailError, EmailSender
 from backend.notifications.events import CLIENT_VISIBLE
 from backend.notifications.models import (
@@ -43,22 +47,21 @@ from backend.notifications.models import (
     ProjectRecipient,
     RecipientStatus,
 )
+from backend.notifications.notices import DEFAULT, Notices
 from backend.notifications.office import Office
 from backend.notifications.texts import t
+from backend.notifications.whatsapp import WhatsAppSender
 from backend.projects.enums import ProjectStatus
 from backend.projects.models import Meeting, Project, ProjectSlug, ProjectStage
 from backend.security import keys
 from backend.settings import Settings
 from backend.storage.models import StorageConnection
-from backend.tenancy.models import Feature, Locale, Tenant
-from backend.tenancy.resolve import known_features
+from backend.tenancy.models import Locale
 from backend.web.page_files import _in_project, stage_groups
 from backend.web.page_stages import _title
 
 log = logging.getLogger(__name__)
 
-QUIET = timedelta(minutes=45)  # A12
-HOLD = timedelta(hours=2)
 SETTLE = timedelta(minutes=1)  # section 11: a file still changing waits
 EMAILED = [kind for kind in EventKind if kind is not EventKind.NOTE_CHANGED]  # A32
 MEETINGS = {EventKind.MEETING_SCHEDULED, EventKind.MEETING_CHANGED, EventKind.MEETING_CLEARED}
@@ -66,7 +69,7 @@ PROGRESS = {EventKind.STAGE_COMPLETED: 1, EventKind.STAGE_REOPENED: -1}
 MAX_ATTEMPTS = 5  # then that address is given up on for this email (logged)
 UNSUBSCRIBE_PURPOSE = "unsubscribe"
 # Inline styles only: email programs ignore stylesheets.
-_TEMPLATE = Template((Path(__file__).parent / "templates" / "update.html").read_text("utf-8"))
+TEMPLATE = Template((Path(__file__).parent / "templates" / "update.html").read_text("utf-8"))
 
 
 # -- unsubscribe links ----------------------------------------------------------------
@@ -105,10 +108,12 @@ async def open_batch(db: AsyncSession, project: Project) -> NotificationBatch | 
 UNSENT = (BatchState.OPEN, BatchState.SENDING)
 
 
-async def to_send(db: AsyncSession, project: Project, now: datetime) -> list[NotificationBatch]:
+async def to_send(
+    db: AsyncSession, project: Project, now: datetime, notices: Notices = DEFAULT
+) -> list[NotificationBatch]:
     """Batches going out: any still sending (retried as they are), then the open
     one if it has come due."""
-    await _join_before_due(db, project)
+    await _join_before_due(db, project, notices)
     batches = list(
         await db.scalars(
             select(NotificationBatch)
@@ -116,7 +121,7 @@ async def to_send(db: AsyncSession, project: Project, now: datetime) -> list[Not
             .order_by(NotificationBatch.first_event_at)
         )
     )
-    return [b for b in batches if b.state is BatchState.SENDING or is_due(b, now)]
+    return [b for b in batches if b.state is BatchState.SENDING or is_due(b, now, notices)]
 
 
 async def drop_unsent(db: AsyncSession, project: Project) -> None:
@@ -146,7 +151,7 @@ async def _loose(db: AsyncSession, project: Project) -> list[ProjectEvent]:
     )
 
 
-async def _join_before_due(db: AsyncSession, project: Project) -> None:
+async def _join_before_due(db: AsyncSession, project: Project, notices: Notices) -> None:
     """Changes made since the last pass but before the open batch came due join it
     first: it was not quiet for 45 minutes after all (A12), so it is due later, as
     one email (still within its 2 hours). Changes after it came due wait their turn."""
@@ -154,7 +159,7 @@ async def _join_before_due(db: AsyncSession, project: Project) -> None:
     if batch is None:
         return
     for event in await _loose(db, project):
-        if event.occurred_at >= due_at(batch):
+        if event.occurred_at >= due_at(batch, notices):
             break
         event.batch_id = batch.id
         batch.last_event_at = max(batch.last_event_at, event.occurred_at)
@@ -180,16 +185,34 @@ async def gather(db: AsyncSession, project: Project) -> NotificationBatch | None
     return batch
 
 
-def due_at(batch: NotificationBatch) -> datetime:
-    """45 minutes after its last change, or 2 hours after its first (A12)."""
-    return min(batch.last_event_at + QUIET, batch.first_event_at + HOLD)
+def due_at(batch: NotificationBatch, notices: Notices = DEFAULT) -> datetime:
+    """The quiet period after its last change, or the maximum hold after its first
+    (A12; 45 minutes and 2 hours by default, A48)."""
+    return min(batch.last_event_at + notices.quiet, batch.first_event_at + notices.hold)
 
 
-def is_due(batch: NotificationBatch, now: datetime) -> bool:
-    return now >= due_at(batch)
+def is_due(batch: NotificationBatch, now: datetime, notices: Notices = DEFAULT) -> bool:
+    return now >= due_at(batch, notices)
 
 
-# -- who it is from -------------------------------------------------------------------
+# -- who gets it ----------------------------------------------------------------------
+
+
+async def subscribed(
+    db: AsyncSession, settings: Settings, office: Office, project: Project
+) -> set[str]:
+    """Who may get the project's emails now: subscribed, and outside production
+    the office's staff only (section 14)."""
+    return {
+        r.email
+        for r in await db.scalars(
+            select(ProjectRecipient).where(
+                ProjectRecipient.project_id == project.id,
+                ProjectRecipient.status == RecipientStatus.SUBSCRIBED,
+            )
+        )
+        if not settings.email_staff_only or r.email in office.staff
+    }
 
 
 # -- what it says ---------------------------------------------------------------------
@@ -219,13 +242,27 @@ async def _visible_files(db: AsyncSession, storage, project: Project) -> dict:
     return visible
 
 
+@dataclass(frozen=True)
+class StageNews:
+    """One stage's changes, for messages that word them their own way (A47)."""
+
+    name: str | None  # its current title; None if the stage was removed meanwhile
+    files: int  # new files still on the page
+    progress: str | None  # "completed", "reopened" or None
+
+
 @dataclass
 class Summary:
     """An email's news: each stage's changes (its title, then phrases such as
-    "3 arquivos enviados"), and the rest (the project, the meeting) as sentences."""
+    "3 arquivos enviados"), and the rest (the project, the meeting) as sentences.
+    The same news as data (`news`, `project_completed`, `meeting`) for WhatsApp."""
 
     stages: list[tuple[str, list[str]]] = field(default_factory=list)
     others: list[str] = field(default_factory=list)
+    news: list[StageNews] = field(default_factory=list)
+    project_completed: bool = False
+    # ("scheduled" | "changed", title, starts in the office's zone) or ("cleared", title, None)
+    meeting: tuple[str, str, datetime | None] | None = None
 
     def __bool__(self) -> bool:
         return bool(self.stages or self.others)
@@ -245,19 +282,19 @@ async def summarize(
     events: list[ProjectEvent],
     office: Office,
     now: datetime,
-    comments: bool = False,
 ) -> Summary:
     """What the email says, as things are now (section 14: a file taken down
     meanwhile is left out; several meeting changes read as the latest): each
     stage's changes, in general terms ("3 arquivos enviados", no file names:
     Fabio, 26 Oct 2026), then the project and the meeting. The office's comments
-    (A49) count under the stage they are on, or their file is in now, while
-    comments are switched on."""
+    (A49) count under the stage they are on, or their file is in now."""
     locale = office.locale
     summary = Summary()
     changes: dict[int, list[str]] = {}  # by stage position
+    counts: dict[int, int] = {}
+    progress: dict[int, str] = {}
     files = [e for e in events if e.kind is EventKind.FILE_PUBLISHED]
-    said = [e for e in events if e.kind is EventKind.OFFICE_COMMENTED] if comments else []
+    said = [e for e in events if e.kind is EventKind.OFFICE_COMMENTED]
     if said:
         # Only comments still shown: one removed since is no news.
         shown = await office_said(db, project.id)
@@ -278,7 +315,6 @@ async def summarize(
         listed = datetime.now(UTC)
         if any(listed - SETTLE < item.modified_at <= listed for _position, item in shown.values()):
             raise Wait("a file changed in the last minute")
-        counts: dict[int, int] = {}
         for position, _item in shown.values():
             counts[position] = counts.get(position, 0) + 1
         for position, count in counts.items():
@@ -302,6 +338,7 @@ async def summarize(
         if turns[stage.id] == (1 if completed else -1):
             key = "markedCompleted" if completed else "markedReopened"
             changes.setdefault(stage.position, []).append(t(locale, key))
+            progress[stage.position] = "completed" if completed else "reopened"
     # By position, under each stage's current title; files in a stage removed
     # meanwhile are on the page under no stage, and say so by number.
     # Comments on a stage, or on a file the page still shows, where it is now.
@@ -318,12 +355,15 @@ async def summarize(
     by_position = {s.position: s for s in stages.values()}
     for position in sorted(changes):
         stage = by_position.get(position)
-        title = f"{position:02d} {await _title(db, stage, locale)}" if stage else f"{position:02d}"
+        name = await _title(db, stage, locale) if stage else None
+        title = f"{position:02d} {name}" if stage else f"{position:02d}"
         summary.stages.append((title, changes[position]))
+        summary.news.append(StageNews(name, counts.get(position, 0), progress.get(position)))
     if project.status is ProjectStatus.COMPLETED and any(
         e.kind is EventKind.PROJECT_COMPLETED for e in events
     ):
         summary.others.append(t(locale, "completed"))
+        summary.project_completed = True
     meetings = [e for e in events if e.kind in MEETINGS]
     if meetings:
         upcoming = await db.scalar(
@@ -338,6 +378,7 @@ async def summarize(
             # as the portfolio page does.
             day = "%d/%m/%Y" if locale is Locale.PT_BR else "%m/%d/%Y"
             new = any(e.kind is EventKind.MEETING_SCHEDULED for e in meetings)
+            summary.meeting = ("scheduled" if new else "changed", upcoming.title, when)
             summary.others.append(
                 t(
                     locale,
@@ -352,7 +393,18 @@ async def summarize(
             # Only a meeting the client heard of: one scheduled and cancelled within
             # this quiet period was never news (section 14).
             summary.others.append(t(locale, "meetingCleared", title=cleared[-1].title))
+            summary.meeting = ("cleared", cleared[-1].title, None)
     return summary
+
+
+def email_header(office: Office) -> str:
+    """The office's logo, else its name, atop its emails."""
+    if office.logo_url:
+        return (
+            f'<img src="{escape(office.logo_url)}" alt="{escape(office.name)}" height="40" '
+            'style="height:40px;max-width:200px;display:block">'
+        )
+    return f'<strong style="font-size:18px">{escape(office.name)}</strong>'
 
 
 def render(
@@ -363,12 +415,7 @@ def render(
     locale = office.locale
     intro = t(locale, "intro", project=project.name)
     why = t(locale, "why", office=office.name, project=project.name)
-    header = (
-        f'<img src="{escape(office.logo_url)}" alt="{escape(office.name)}" height="40" '
-        'style="height:40px;max-width:200px;display:block">'
-        if office.logo_url
-        else f'<strong style="font-size:18px">{escape(office.name)}</strong>'
-    )
+    header = email_header(office)
     p = '<p style="margin:0 0 12px">{}</p>'
     html_parts: list[str] = []
     text_parts: list[str] = []
@@ -387,7 +434,7 @@ def render(
     for other in summary.others:
         html_parts.append(p.format(escape(other)))
         text_parts.append(other)
-    html = _TEMPLATE.substitute(
+    html = TEMPLATE.substitute(
         lang=locale.value,
         header=header,
         intro=escape(intro),
@@ -427,9 +474,12 @@ async def deliver(
     project: Project,
     batch: NotificationBatch,
     now: datetime,
+    whatsapp: WhatsAppSender | None = None,
+    notices: Notices = DEFAULT,
 ) -> int:
     """Send a due batch; how many emails went. A batch with a failure stays
     `sending`, retried by the next pass for the addresses it started with."""
+
     if project.status not in CLIENT_VISIBLE or project.deleted_at is not None:
         batch.state, batch.closed_at = BatchState.DROPPED, now
         return 0
@@ -445,22 +495,12 @@ async def deliver(
     connection = await db.scalar(select(StorageConnection))
     if connection is not None and connection.disconnected:
         raise Wait("the office disconnected Drive: its pages are offline")
-    tenant = await db.get(Tenant, project.tenant_id)
-    comments = Feature.COMMENTS in known_features(tenant.features)
-    summary = await summarize(db, storage, project, events, office, now, comments)  # may Wait
-    # Who may get it now: subscribed, and outside production staff only (section 14).
-    allowed = {
-        r.email
-        for r in await db.scalars(
-            select(ProjectRecipient).where(
-                ProjectRecipient.project_id == project.id,
-                ProjectRecipient.status == RecipientStatus.SUBSCRIBED,
-            )
-        )
-        if not settings.email_staff_only or r.email in office.staff
-    }
+    summary = await summarize(db, storage, project, events, office, now)  # may Wait
+    allowed = await subscribed(db, settings, office, project)
+    # No WhatsApp sender (not set up): no messages are started that can't go.
+    phones = await whatsapp_updates.receivers(db, settings, office, project) if whatsapp else set()
     if batch.state is BatchState.OPEN:
-        if not summary or not allowed:
+        if not summary or not (allowed or phones):
             batch.state, batch.closed_at = BatchState.DROPPED, now
             return 0
         # Going out: frozen from now on. Later changes start a new batch, and its
@@ -470,6 +510,7 @@ async def deliver(
             db.add(
                 NotificationDelivery(batch_id=batch.id, email=email, status=DeliveryStatus.PENDING)
             )
+        whatsapp_updates.start(db, batch, phones)
         await db.flush()
     elif not summary:
         batch.state, batch.closed_at = BatchState.DROPPED, now
@@ -528,6 +569,26 @@ async def deliver(
                 error.detail,
             )
             pending = pending or delivery.attempts < MAX_ATTEMPTS
+    messages, waiting = await whatsapp_updates.send_batch(
+        db,
+        settings,
+        whatsapp,
+        office,
+        project,
+        batch,
+        summary,
+        phones,
+        notices.whatsapp,
+    )
+    if messages:
+        log.info(
+            "whatsapp: batch %s of %s/%s went to %s numbers",
+            batch.id,
+            project.tenant_id,
+            project.id,
+            messages,
+        )
+    pending = pending or waiting
     if not pending:
         batch.state, batch.closed_at = BatchState.SENT, now
     return sent

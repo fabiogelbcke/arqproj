@@ -1,6 +1,6 @@
 """The longest text staff can enter in each field, how many client addresses a
-project keeps, how much a share link holds and how many names an upload's version
-check takes: the limits the server enforces.
+project keeps, how much a share link holds, how many names an upload's version
+check takes and the largest amount a proposal takes: the limits the server enforces.
 
 `make api-types` writes them to `frontend/src/api/limits.json`, which the screens'
 inputs (maxLength) and the preview page read. So a limit changes here, in the
@@ -17,6 +17,7 @@ from backend.documents.comparisons import LABEL_MAX as COMPARISON_LABEL_MAX
 from backend.documents.comparisons import TITLE_MAX as COMPARISON_TITLE_MAX
 from backend.identity.emails import EMAIL_LIMIT
 from backend.notifications.models import RECIPIENTS_MAX
+from backend.notifications.whatsapp import PHONE_MAX
 from backend.projects.creation import CLIENT_NAME_LIMIT, CUSTOM_TYPE_LIMIT, SLUG_MAX
 from backend.projects.creation import NAME_MAX as PROJECT_NAME_MAX
 from backend.projects.models import MEETING_LOCATION_MAX, MEETING_TITLE_MAX, STAGE_TITLE_MAX
@@ -55,11 +56,13 @@ FIELD_LIMITS: dict[str, int] = {
     "pagePassword": PAGE_PASSWORD_MAX,
     "pagePasswordMin": PAGE_PASSWORD_MIN,  # the shortest: a page's, a share link's
     "recipients": RECIPIENTS_MAX,
+    "phone": PHONE_MAX,  # a client's WhatsApp number as typed (A47)
     "shareLabel": SHARE_LABEL_MAX,
     "shareBytes": SHARE_BYTES_MAX,
     "shareFiles": SHARE_FILES_MAX,  # a comparison counts as its two images
     # Proposals (A42).
     "proposalClient": proposal.CLIENT_MAX,
+    "proposalLocation": proposal.LOCATION_MAX,
     "proposalCity": proposal.CITY_MAX,
     "proposalAddress": proposal.ADDRESS_MAX,
     "proposalPhone": proposal.PHONE_MAX,
@@ -70,6 +73,7 @@ FIELD_LIMITS: dict[str, int] = {
     "proposalServices": proposal.SERVICES_MAX,
     "proposalPayments": proposal.PAYMENTS_MAX,
     "proposalNotIncluded": proposal.NOT_INCLUDED_MAX,
+    "proposalAmount": proposal.AMOUNT_MAX,  # in centavos: a fee's, an instalment's
     "serviceTitle": SERVICE_TITLE_MAX,
     "serviceDescription": SERVICE_DESCRIPTION_MAX,
 }

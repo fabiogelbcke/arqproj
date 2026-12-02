@@ -8,7 +8,6 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 
 import { E2E_ENV, OPERATOR, PORT } from "../playwright.config";
-import { switchOn } from "./features";
 
 const OUT = process.env.SCREENSHOTS_DIR ?? "screenshots";
 // A fictional mark (a slanted square), like the prototype's logo.
@@ -314,7 +313,7 @@ test("@screenshots staff app", async ({ page, browser }) => {
   await page.keyboard.press("Escape");
   await page
     .locator("#stage-2")
-    .getByLabel("escolha no computador")
+    .getByLabel("Enviar arquivos para a etapa")
     .setInputFiles({ name: "Plantas.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4") });
   await page.getByRole("alertdialog", { name: "É uma nova versão?" }).waitFor();
   await shoot(page, "06m-nova-versao");
@@ -322,7 +321,6 @@ test("@screenshots staff app", async ({ page, browser }) => {
 
   // A before-and-after comparison (A46): the "+" card's menu, its dialog, the card
   // on the page and its slider.
-  switchOn("before_after"); // a feature switched on per office (A40)
   await page.reload();
   await page.getByRole("navigation", { name: "Ferramentas do escritório" }).getByRole("button", { name: "Editar" }).click();
   const stage = page.locator("#stage-2");
@@ -361,7 +359,6 @@ test("@screenshots staff app", async ({ page, browser }) => {
   await page.keyboard.press("Escape");
 
   // Comments (A49): a stage's conversation, and a file's under its preview.
-  switchOn("comments");
   await page.reload();
   const talk = page.locator("#stage-2");
   await talk.getByRole("button", { name: "Comentar" }).click();
@@ -456,6 +453,17 @@ test("@screenshots staff app", async ({ page, browser }) => {
   await visitor.getByRole("region", { name: "Últimas atualizações" }).waitFor();
   await shoot(visitor, "06c-atualizacoes");
   await visitor.keyboard.press("Escape");
+  // The sign-up box where the office has WhatsApp (A47): one box, WhatsApp first.
+  await visitor.route("**/api/pages/casa-jardim", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), whatsapp: true } });
+  });
+  await visitor.reload();
+  await visitor.getByRole("region", { name: "Receber atualizações" }).waitFor();
+  await shoot(visitor, "06w-receber-atualizacoes");
+  await visitor.unroute("**/api/pages/casa-jardim");
+  await visitor.reload();
+  await visitor.getByRole("heading", { name: "Etapas do projeto" }).waitFor();
 
   // Sharing files by link (A37): from a stage, its files ticked; then the link;
   // then the supplier's page it opens.
@@ -668,17 +676,9 @@ test("@screenshots project members", async ({ page }) => {
 
 test("@screenshots proposals", async ({ page }) => {
   test.setTimeout(120_000);
-  // Switched on for Alinea (A40), then a proposal from start to project (A42).
+  // A proposal from start to project (A42).
   await page.emulateMedia({ reducedMotion: "reduce" });
   mkdirSync(OUT, { recursive: true });
-  await page.goto(`http://localhost:${PORT}/admin`);
-  await page.getByLabel(/E-mail autorizado/).fill(OPERATOR);
-  await page.getByRole("button", { name: "Entrar", exact: true }).click();
-  await page.getByRole("link", { name: "Alinea (dev)" }).click();
-  const proposals = page.getByRole("region", { name: "Funções em teste" }).getByRole("listitem").filter({ hasText: "Propostas" });
-  await proposals.locator("label").click();
-  await proposals.getByText("Ativada", { exact: true }).waitFor();
-
   await page.goto(invite("propostas@alinea.example", "Laura Mendes"));
   await page.getByLabel("Nova senha").fill("senha-das-capturas");
   await page.getByLabel("Repita a senha").fill("senha-das-capturas");

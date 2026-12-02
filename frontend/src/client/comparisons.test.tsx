@@ -28,7 +28,6 @@ const PAGE: Page = {
   features: [],
   completed: false,
   archived: false,
-  current_position: null,
   last_update: "2026-11-01T12:00:00Z",
   details: [],
   stages: [
@@ -39,6 +38,7 @@ const PAGE: Page = {
   in_proposal: false,
   proposal: null,
   proposal_url: null,
+  whatsapp: false,
 };
 
 const image = (key: string, name: string) => ({
@@ -234,8 +234,7 @@ describe("comparisons in edit mode", () => {
       "GET /api/tenant": () => ({ body: TENANT }),
       "GET /api/me": () => ({ body: { name: "Ana", email: "ana@alinea.example", csrf_token: "csrf-9" } }),
       "GET /api/pages/casa-jardim": () => ({
-        // Comparisons are switched on for the office (A40).
-        body: { ...PAGE, features: ["before_after"], staff: { project_id: "p-1", status: "active", row_version: 4 } },
+        body: { ...PAGE, staff: { project_id: "p-1", status: "active", row_version: 4 } },
       }),
       "GET /api/pages/casa-jardim/files": () => ({ body: FILES }),
       ...extra,
@@ -377,18 +376,6 @@ describe("comparisons in edit mode", () => {
     expect(within(dialog).getByRole("alert")).toHaveTextContent("Escolha imagens JPG, PNG, WebP ou GIF para a comparação.");
     expect(within(dialog).getByRole("button", { name: "Enviar comparação" })).toBeDisabled();
     expect(sent.some((r) => r.path.endsWith("/comparisons"))).toBe(false);
-  });
-
-  it("shows no \"+\" card when comparisons are switched off for the office", async () => {
-    asStaff({
-      "GET /api/pages/casa-jardim": () => ({
-        body: { ...PAGE, staff: { project_id: "p-1", status: "active", row_version: 4 } },
-      }),
-    });
-    await startEditing();
-    const region = await screen.findByRole("region", { name: "Briefing" });
-    await within(region).findByLabelText("escolha no computador"); // the drop area, as before
-    expect(within(region).queryByRole("button", { name: "Adicionar à etapa" })).not.toBeInTheDocument();
   });
 
   it("takes files dropped anywhere on the stage or a section, with no drop area", async () => {

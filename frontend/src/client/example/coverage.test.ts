@@ -26,7 +26,6 @@ export function unfilled(schema: string, shown: Fields[], leftOut: Record<string
 const PAGE_LEFT_OUT = {
   in_proposal: "a proposal not yet accepted shows only the proposal; the example is past it",
   proposal: "only while in proposal; once accepted, `proposal_url` (shown)",
-  current_position: "the previous release's, unread by this page",
   staff: "the staff view: shown to signed-in staff, tested in example.test.tsx",
 };
 const FILE_LEFT_OUT = {
@@ -48,6 +47,8 @@ describe("the example project keeps up with the project page", () => {
   it("fills in everything a page shows", async () => {
     const { page, files } = await exampleAnswers();
     expect(unfilled("PageOut", [page], PAGE_LEFT_OUT)).toEqual([]);
+    // A switch, not a list: false wouldn't count as empty above (A47's sign-up).
+    expect(page.whatsapp).toBe(true);
     expect(unfilled("PageFilesOut", [files], FILES_LEFT_OUT)).toEqual([]);
     const stages = page.stages as Fields[];
     expect(unfilled("StageOut", stages, {})).toEqual([]);

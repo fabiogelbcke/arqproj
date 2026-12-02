@@ -40,7 +40,6 @@ const NEW: Page = {
   features: [],
   completed: false,
   archived: false,
-  current_position: null,
   last_update: "2026-11-01T12:00:00Z",
   details: [],
   stages: [],
@@ -48,6 +47,7 @@ const NEW: Page = {
   in_proposal: false,
   proposal: null,
   proposal_url: null,
+  whatsapp: false,
   staff: { project_id: "p-1", status: "active", row_version: 1, recipients: [] },
 };
 

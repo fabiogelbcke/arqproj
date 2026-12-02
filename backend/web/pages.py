@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.analytics import capture_visit
+from backend.analytics import AnalyticsEvent, capture_visit
 from backend.db.engine import get_tenant_session
 from backend.identity.models import User
 from backend.identity.passwords import verify_password
@@ -66,21 +66,31 @@ from backend.storage.models import StorageConnection
 from backend.tenancy.models import Feature, Locale
 from backend.tenancy.resolve import CurrentTenant, current_tenant
 from backend.web import attempts
-from backend.web.auth import CurrentStaff, optional_staff
+from backend.web.access import changeable
+from backend.web.auth import CurrentStaff, optional_staff, require_csrf
 from backend.web.errors import ApiError, ErrorCode, documented
 from backend.web.painel import CONTENT_SECURITY_POLICY, SHELL_CACHE
 from backend.web.project_settings import serve_cover
 from backend.web.projects import RecipientOut
-from backend.web.proposals import ProposalOut, in_proposal, latest, pdf_response, proposal_out
+from backend.web.proposals import (
+    ARCHIVED_OFFLINE,
+    ProposalOut,
+    in_proposal,
+    latest,
+    pdf_response,
+    proposal_out,
+)
 
 log = logging.getLogger(__name__)
 router = APIRouter()
 
 # Published: a proposal (A42), live or completed, or archived after being published.
-# A draft that was archived without ever being published stays unpublished.
-PUBLISHED = Project.status.in_(
-    (ProjectStatus.PROPOSAL, ProjectStatus.ACTIVE, ProjectStatus.COMPLETED)
-) | ((Project.status == ProjectStatus.ARCHIVED) & (Project.archived_from != ProjectStatus.DRAFT))
+# A draft that was archived without ever being published stays unpublished, and
+# so does a proposal not accepted that staff archived in the Propostas tab.
+PUBLISHED = (
+    Project.status.in_((ProjectStatus.PROPOSAL, ProjectStatus.ACTIVE, ProjectStatus.COMPLETED))
+    | ((Project.status == ProjectStatus.ARCHIVED) & (Project.archived_from != ProjectStatus.DRAFT))
+) & ~ARCHIVED_OFFLINE
 BANNER_SIZE = 2000  # pixels on the long side: the page's full-width cover
 PREVIEW_SIZE = 1200  # link previews: WhatsApp skips large images
 PAGE_HEADERS = {"X-Robots-Tag": "noindex"}
@@ -176,8 +186,7 @@ class PageOut(BaseModel):
     # The project's id: analytics names a project by it, never by its name or address (A39).
     id: uuid.UUID
     # The office's switched-on features (A40) that change what the page shows, to
-    # anyone: `cover_band` (the opening on a band made from the cover); the staff
-    # bar's "Proposta" needs `proposals`.
+    # anyone: `cover_band` (the opening on a band made from the cover).
     features: list[Feature] = []
     office: OfficeOut
     locale: Locale
@@ -191,9 +200,6 @@ class PageOut(BaseModel):
     completed: bool
     # Archived: the page still shows, but takes no new subscribers (A32).
     archived: bool = False
-    # The previous release's current stage (A30), for one release: the first stage
-    # still open, else the last; None without stages.
-    current_position: int | None
     last_update: datetime
     details: list[DetailOut]
     # The staff working on it, by name: shown as "Responsável" (A41).
@@ -207,6 +213,8 @@ class PageOut(BaseModel):
     # when the project never had one).
     proposal: ProposalOut | None = None
     proposal_url: str | None = None
+    # Clients may sign up for WhatsApp updates too (A47): the office has them.
+    whatsapp: bool = False
     staff: StaffView | None = None
 
 
@@ -247,7 +255,6 @@ async def _page(db: AsyncSession, tenant: CurrentTenant, project: Project, slug:
             description="",
             cover_url=None,
             completed=False,
-            current_position=None,
             last_update=project.last_activity_at or project.created_at,
             details=[],
             stages=[],
@@ -331,10 +338,10 @@ async def _page(db: AsyncSession, tenant: CurrentTenant, project: Project, slug:
         ),
         completed=project.status is ProjectStatus.COMPLETED,
         archived=project.status is ProjectStatus.ARCHIVED,
-        current_position=next((s.position for s in stages if not s.completed), len(stages) or None),
         last_update=project.last_activity_at or project.created_at,
         details=details,
         team=team,
+        whatsapp=tenant.has(Feature.WHATSAPP_UPDATES),
         stages=stages,
         next_meeting=(
             MeetingOut(
@@ -401,6 +408,19 @@ async def _readable(
     if locked and staff is None:
         raise ApiError(403, ErrorCode.PAGE_LOCKED)  # the password step comes in 2.4
     return project
+
+
+async def changeable_page(
+    request: Request,
+    slug: str,
+    staff: CurrentStaff = Depends(require_csrf),
+    db: AsyncSession = Depends(get_tenant_session),
+) -> Project:
+    """`access.changeable_project` for staff changes made from the client page,
+    `/api/pages/{slug}/…`: the page's project, if it may be changed (not archived).
+    Here, not in `access`, because this module needs `access` itself."""
+    project = await _readable(db, slug, staff, request)
+    return await changeable(db, project.id)
 
 
 @router.get("/api/pages/{slug}", responses=documented(403, 404, 503))
@@ -497,10 +517,12 @@ async def unlock(
         if not await verify_password(project.password_hash, body.password):
             attempt.failed()
             log.info("wrong page password for %s", slug)
-            capture_visit(request, project.tenant_id, "page_unlock_tried", {"unlocked": False})
+            capture_visit(
+                request, project.tenant_id, AnalyticsEvent.PAGE_UNLOCK_TRIED, {"unlocked": False}
+            )
             raise ApiError(401, ErrorCode.WRONG_PAGE_PASSWORD, headers=challenge)
         attempt.succeeded()
-    capture_visit(request, project.tenant_id, "page_unlock_tried", {"unlocked": True})
+    capture_visit(request, project.tenant_id, AnalyticsEvent.PAGE_UNLOCK_TRIED, {"unlocked": True})
     token = keys.sign(
         request.app.state.settings.app_secret,
         UNLOCK_PURPOSE,
@@ -526,6 +548,33 @@ def _origin(request: Request, tenant: CurrentTenant) -> str:
     if request.app.state.settings.deployed:
         return f"https://{tenant.primary_host}"
     return f"{request.url.scheme}://{request.headers.get('host', tenant.primary_host)}"
+
+
+CALENDAR_TYPE = "text/calendar; charset=utf-8"
+CALENDAR_HEADERS = {"Content-Disposition": 'attachment; filename="reuniao.ics"'}
+
+
+def calendar_file(meeting: Meeting, project: str, office: str, page: str, host: str) -> str:
+    """A meeting as a calendar app takes it (also from WhatsApp, short_links.py)."""
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//Portal de projetos//PT",
+        "METHOD:PUBLISH",
+        "BEGIN:VEVENT",
+        f"UID:{meeting.id}@{host}",
+        f"DTSTAMP:{_ics_time(datetime.now(UTC))}",
+        f"DTSTART:{_ics_time(meeting.starts_at)}",
+        f"DTEND:{_ics_time(meeting.ends_at)}",
+        f"SUMMARY:{_ics_text(f'{meeting.title} · {project}')}",
+        f"DESCRIPTION:{_ics_text(f'{office}: {page}')}",
+    ]
+    if meeting.location:
+        lines.append(f"LOCATION:{_ics_text(meeting.location)}")
+    if meeting.link:
+        lines.append(f"URL:{meeting.link}")
+    lines += ["END:VEVENT", "END:VCALENDAR"]
+    return "\r\n".join(lines) + "\r\n"
 
 
 def _ics_time(moment: datetime) -> str:
@@ -566,31 +615,16 @@ async def meeting_ics(
     if meeting is None:
         return Response(status_code=404, headers=PAGE_HEADERS)
     office = (await _office(db, tenant)).name
-    lines = [
-        "BEGIN:VCALENDAR",
-        "VERSION:2.0",
-        "PRODID:-//Portal de projetos//PT",
-        "METHOD:PUBLISH",
-        "BEGIN:VEVENT",
-        f"UID:{meeting.id}@{tenant.primary_host}",
-        f"DTSTAMP:{_ics_time(datetime.now(UTC))}",
-        f"DTSTART:{_ics_time(meeting.starts_at)}",
-        f"DTEND:{_ics_time(meeting.ends_at)}",
-        f"SUMMARY:{_ics_text(f'{meeting.title} · {project.name}')}",
-        f"DESCRIPTION:{_ics_text(f'{office}: {_origin(request, tenant)}/{slug}')}",
-    ]
-    if meeting.location:
-        lines.append(f"LOCATION:{_ics_text(meeting.location)}")
-    if meeting.link:
-        lines.append(f"URL:{meeting.link}")
-    lines += ["END:VEVENT", "END:VCALENDAR"]
+    ics = calendar_file(
+        meeting, project.name, office, f"{_origin(request, tenant)}/{slug}", tenant.primary_host
+    )
     if staff is None:
-        capture_visit(request, project.tenant_id, "meeting_added_to_calendar")
+        capture_visit(request, project.tenant_id, AnalyticsEvent.MEETING_ADDED_TO_CALENDAR)
     return Response(
-        "\r\n".join(lines) + "\r\n",
-        media_type="text/calendar; charset=utf-8",
+        ics,
+        media_type=CALENDAR_TYPE,
         headers={
-            "Content-Disposition": 'attachment; filename="reuniao.ics"',
+            **CALENDAR_HEADERS,
             **PAGE_HEADERS,
             # Staff-only or behind a password: never in a shared cache.
             **(PRIVATE if staff is not None or project.access_mode is AccessMode.PASSWORD else {}),

@@ -1,10 +1,10 @@
-"""Client email updates: who receives them (A32, plan section 14), and the
-client-visible changes they are made of (A28)."""
+"""Client updates by email (A32) and WhatsApp (A47): who receives them (plan
+section 14), and the client-visible changes they are made of (A28)."""
 
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, time
 from enum import StrEnum
 
 from sqlalchemy import (
@@ -13,14 +13,15 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Text,
+    Time,
     UniqueConstraint,
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from backend.db.base import Base, IdMixin, TimestampsMixin
+from backend.db.base import Base, CreatedAtMixin, IdMixin, TimestampsMixin
 from backend.db.isolation import TenantOwned
 from backend.db.types import TextEnum, enum_check
 from backend.identity.emails import EMAIL_MAX
@@ -55,6 +56,77 @@ class ProjectRecipient(IdMixin, TimestampsMixin, TenantOwned, Base):
     status: Mapped[RecipientStatus] = mapped_column(
         TextEnum(RecipientStatus), server_default=text("'subscribed'")
     )
+
+
+class WhatsAppStatus(StrEnum):
+    """Where a number stands for a project's WhatsApp updates (A47)."""
+
+    # Staff added it: the client was asked ("Quero receber" / "Não quero") and
+    # gets nothing more until they answer yes.
+    INVITED = "invited"
+    SUBSCRIBED = "subscribed"
+    # Answered "Não quero": staff can't invite it again, only the client can sign
+    # up again on the page. Replying SAIR is kept apart, for every project
+    # (`WhatsAppOptOut`).
+    DECLINED = "declined"
+    UNREACHABLE = "unreachable"  # Meta says the number has no WhatsApp
+
+
+class WhatsAppSource(StrEnum):
+    CLIENT = "client"  # signed up on the project page
+    STAFF = "staff"  # added in the painel
+
+
+class ProjectWhatsApp(IdMixin, TimestampsMixin, TenantOwned, Base):
+    """A client's number for this project's WhatsApp updates (A47)."""
+
+    __tablename__ = "project_whatsapp_recipients"
+    __table_args__ = (
+        _project_fk("project_whatsapp_recipients"),
+        UniqueConstraint(
+            "project_id", "phone", name="uq_project_whatsapp_recipients_project_id_phone"
+        ),
+        enum_check("status", WhatsAppStatus),
+        enum_check("source", WhatsAppSource),
+        # International form, digits only: country code first (55 for Brazil).
+        CheckConstraint("phone ~ '^[1-9][0-9]{7,14}$'", name="phone_format"),
+    )
+
+    project_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    phone: Mapped[str] = mapped_column(Text)
+    status: Mapped[WhatsAppStatus] = mapped_column(TextEnum(WhatsAppStatus))
+    source: Mapped[WhatsAppSource] = mapped_column(TextEnum(WhatsAppSource))
+    # When it was sent the welcome (client) or the question (staff); None until
+    # then, and the maintenance pass tries again.
+    greeted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When the client made the choice it stands at (signed up, or tapped "Quero
+    # receber" / "Não quero"): an answer sent before it, delivered late, is ignored.
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When a question left unanswered was asked once more (A47): never a third time.
+    reinvited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WhatsAppOptOut(Base):
+    """A number that replied SAIR: no WhatsApp updates from any project of any
+    office, since they all come from the one Unio number (A47). No office's, so
+    it holds no number, only its keyed hash, dated by the latest SAIR as the client
+    sent it. A project the client chose again after it (its `answered_at`) gets
+    updates again; the others don't (`whatsapp_updates.stopped`)."""
+
+    __tablename__ = "whatsapp_opt_outs"
+
+    phone_hash: Mapped[str] = mapped_column(Text, primary_key=True)
+    stopped_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class WhatsAppMessageSeen(CreatedAtMixin, Base):
+    """A message Meta's webhook brought that was handled (A47): Meta delivers a
+    message again when it isn't sure we got it, and an answer handled twice
+    could undo a later SAIR. No office's: one Unio number serves them all."""
+
+    __tablename__ = "whatsapp_messages_seen"
+
+    message_id: Mapped[str] = mapped_column(Text, primary_key=True)  # Meta's wamid
 
 
 class EventKind(StrEnum):
@@ -154,6 +226,13 @@ class NotificationBatch(IdMixin, TimestampsMixin, TenantOwned, Base):
             unique=True,
             postgresql_where=text("state = 'open'"),
         ),
+        # Closed (`closed_at`) exactly when it has gone or been dropped.
+        CheckConstraint(
+            f"(state IN ('{BatchState.SENT.value}', '{BatchState.DROPPED.value}')) "
+            "= (closed_at IS NOT NULL)",
+            name="closed_when_done",
+        ),
+        CheckConstraint("last_event_at >= first_event_at", name="events_in_order"),
     )
 
     project_id: Mapped[uuid.UUID] = mapped_column(index=True)
@@ -185,12 +264,37 @@ class NotificationDelivery(IdMixin, TimestampsMixin, TenantOwned, Base):
             name="fk_notification_deliveries_batch",
             ondelete="CASCADE",
         ),
+        CheckConstraint("attempts >= 0", name="attempts_not_negative"),
     )
 
     batch_id: Mapped[uuid.UUID] = mapped_column(index=True)
     email: Mapped[str] = mapped_column(Text)
     status: Mapped[DeliveryStatus] = mapped_column(TextEnum(DeliveryStatus))
     provider_id: Mapped[str | None] = mapped_column(Text)  # Resend's id for the email
+    attempts: Mapped[int] = mapped_column(server_default=text("0"))
+
+
+class WhatsAppDelivery(IdMixin, TimestampsMixin, TenantOwned, Base):
+    """A batch's WhatsApp message to one number (A47), as `NotificationDelivery`
+    is its email to one address. Meta has no idempotency key: a message is
+    marked sent once Meta accepts it, and a failure Meta reported is tried again."""
+
+    __tablename__ = "whatsapp_deliveries"
+    __table_args__ = (
+        UniqueConstraint("batch_id", "phone", name="uq_whatsapp_deliveries_batch_id_phone"),
+        enum_check("status", DeliveryStatus),
+        ForeignKeyConstraint(
+            ["tenant_id", "batch_id"],
+            ["notification_batches.tenant_id", "notification_batches.id"],
+            name="fk_whatsapp_deliveries_batch",
+            ondelete="CASCADE",
+        ),
+    )
+
+    batch_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    phone: Mapped[str] = mapped_column(Text)
+    status: Mapped[DeliveryStatus] = mapped_column(TextEnum(DeliveryStatus))
+    provider_id: Mapped[str | None] = mapped_column(Text)  # Meta's message id
     attempts: Mapped[int] = mapped_column(server_default=text("0"))
 
 
@@ -207,3 +311,60 @@ class MaintenanceRun(Base):
     # Every office and project reached, none failed.
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_report: Mapped[dict] = mapped_column(JSONB)
+
+
+class WhatsAppNews(StrEnum):
+    """What may go by WhatsApp (A48): each update's news, and the reminders."""
+
+    FILES = "files"
+    STAGES = "stages"  # completed or reopened
+    PROJECT = "project"  # completed
+    MEETINGS = "meetings"  # scheduled, changed or cancelled
+    REMINDERS = "reminders"
+
+
+# The notice settings' bounds, checked by the database too.
+QUIET_MINUTES = (5, 120)  # section 14
+HOLD_MINUTES_MAX = 12 * 60
+BEFORE_MINUTES = (5, 180)
+ASK_AGAIN_DAYS = (1, 30)
+
+
+class NoticeSettings(Base):
+    """How clients' updates and reminders go, for every office (A48): one row,
+    "Configurações" → "Avisos". The app reads it; operators change it."""
+
+    __tablename__ = "notice_settings"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="one_row"),
+        CheckConstraint(
+            f"quiet_minutes BETWEEN {QUIET_MINUTES[0]} AND {QUIET_MINUTES[1]}", name="quiet_range"
+        ),
+        CheckConstraint(
+            f"hold_minutes BETWEEN quiet_minutes AND {HOLD_MINUTES_MAX}", name="hold_range"
+        ),
+        CheckConstraint(
+            f"reminder_before_minutes BETWEEN {BEFORE_MINUTES[0]} AND {BEFORE_MINUTES[1]}",
+            name="before_range",
+        ),
+        CheckConstraint(
+            f"ask_again_days BETWEEN {ASK_AGAIN_DAYS[0]} AND {ASK_AGAIN_DAYS[1]}",
+            name="ask_again_range",
+        ),
+        CheckConstraint("reminder_evening > reminder_morning", name="evening_after_morning"),
+        CheckConstraint(
+            "whatsapp_news <@ ARRAY["
+            + ", ".join(f"'{news.value}'" for news in WhatsAppNews)
+            + "]::text[]",
+            name="whatsapp_news_known",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    quiet_minutes: Mapped[int] = mapped_column()
+    hold_minutes: Mapped[int] = mapped_column()
+    reminder_morning: Mapped[time] = mapped_column(Time)
+    reminder_evening: Mapped[time] = mapped_column(Time)
+    reminder_before_minutes: Mapped[int] = mapped_column()
+    ask_again_days: Mapped[int] = mapped_column()
+    whatsapp_news: Mapped[list[str]] = mapped_column(ARRAY(Text))

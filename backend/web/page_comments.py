@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.analytics import capture, capture_visit
+from backend.analytics import AnalyticsEvent, capture, capture_visit
 from backend.comments.models import BODY_MAX, NAME_MAX, Author, Comment
 from backend.db.engine import get_tenant_session
 from backend.documents.versions import shown_name
@@ -35,22 +35,13 @@ from backend.notifications.models import EventKind
 from backend.projects.enums import ProjectStatus
 from backend.projects.models import Project, ProjectStage
 from backend.security import keys
-from backend.tenancy.models import Feature
-from backend.tenancy.resolve import CurrentTenant, current_tenant
 from backend.web import attempts
 from backend.web.auth import CurrentStaff, _check_csrf, optional_staff
 from backend.web.errors import ApiError, ErrorCode, documented
 from backend.web.page_files import CommentOut, _item_at, comment_out
 from backend.web.pages import _readable
 
-
-def _switched_on(tenant: CurrentTenant = Depends(current_tenant)) -> None:
-    """Comments are a feature switched on per office (A40, A49)."""
-    if not tenant.has(Feature.COMMENTS):
-        raise ApiError(409, ErrorCode.FEATURE_OFF)
-
-
-router = APIRouter(dependencies=[Depends(_switched_on)])
+router = APIRouter()
 
 # A client's device: this many comments a minute at most. Kept in this server's
 # memory, as the page's password tries are (attempts): proportional to the risk.
@@ -141,9 +132,9 @@ async def add_comment(
     await db.commit()
     on = "file" if body.key is not None else "stage"
     if staff is None:
-        capture_visit(request, project.tenant_id, "client_commented", {"on": on})
+        capture_visit(request, project.tenant_id, AnalyticsEvent.CLIENT_COMMENTED, {"on": on})
     else:
-        capture(request, "comment_posted", {"on": on})
+        capture(request, AnalyticsEvent.COMMENT_POSTED, {"on": on})
     return shown
 
 
@@ -194,6 +185,6 @@ async def remove_comment(
     comment.removed_at = datetime.now(UTC)
     await db.commit()
     if staff is None:
-        capture_visit(request, project.tenant_id, "client_comment_removed")
+        capture_visit(request, project.tenant_id, AnalyticsEvent.CLIENT_COMMENT_REMOVED)
     else:
-        capture(request, "comment_removed", {"author": comment.author.value})
+        capture(request, AnalyticsEvent.COMMENT_REMOVED, {"author": comment.author.value})

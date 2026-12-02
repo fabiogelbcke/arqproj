@@ -208,6 +208,9 @@ class Project(IdMixin, TimestampsMixin, TenantOwned, Base):
     creation_key: Mapped[str | None] = mapped_column(Text)
     # The status before archiving: undoing an archive may only return to it.
     archived_from: Mapped[ProjectStatus | None] = mapped_column(TextEnum(ProjectStatus))
+    # When its proposal was put away under "Arquivadas" (A42), apart from its
+    # outcome. A proposal not accepted is then offline for clients.
+    proposal_archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The cover photo, in a `_capa` folder inside the project's folder.
     cover_file_id: Mapped[str | None] = mapped_column(Text)
     cover_type: Mapped[CoverType | None] = mapped_column(TextEnum(CoverType))
@@ -262,6 +265,7 @@ class ProjectStage(IdMixin, TimestampsMixin, TenantOwned, Base):
         CheckConstraint("(builtin_key IS NULL) = (title IS NOT NULL)", name="builtin_or_custom"),
         CheckConstraint("builtin_key IS NULL OR about IS NULL", name="builtin_texts_translated"),
         CheckConstraint("title IS NULL OR length(btrim(title)) > 0", name="title_not_blank"),
+        CheckConstraint(f"length(title) <= {STAGE_TITLE_MAX}", name="title_length"),
     )
 
     project_id: Mapped[uuid.UUID] = mapped_column(index=True)
@@ -380,3 +384,7 @@ class Meeting(IdMixin, TimestampsMixin, TenantOwned, Base):
     ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     location: Mapped[str | None] = mapped_column(Text)
     link: Mapped[str | None] = mapped_column(Text)
+    # The start each reminder was sent for (A48): once per meeting time, so a
+    # meeting moved is reminded again.
+    reminded_day_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reminded_soon_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

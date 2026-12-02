@@ -22,8 +22,10 @@ import anyio
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
+from backend.analytics import AnalyticsEvent
 from backend.notifications.email import sender_for
 from backend.notifications.scan import run_maintenance
+from backend.notifications.whatsapp import whatsapp_sender_for
 
 log = logging.getLogger(__name__)
 router = APIRouter(include_in_schema=False)
@@ -64,17 +66,30 @@ async def maintenance(request: Request) -> Response:
         getattr(request.app.state, "google", None),
         sender_for(settings, request.app.state.http),
         budget=BUDGET_SECONDS,
+        whatsapp=whatsapp_sender_for(settings, request.app.state.http),
     )
     client = getattr(request.app.state, "posthog", None)
     for tenant_id, sent in report.emails_by_tenant.items() if client is not None else ():
         # Update emails are paid per email (Resend): counted per office, personless.
         client.capture(
-            "update_emails_sent",
+            AnalyticsEvent.UPDATE_EMAILS_SENT,
             distinct_id=f"tenant:{tenant_id}",
             properties={
                 "$process_person_profile": False,
                 "$groups": {"tenant": tenant_id},
                 "count": sent,
+            },
+        )
+    for tenant_id, sent in report.reminders_by_tenant.items() if client is not None else ():
+        # Meeting reminders (A48), paid per email and per WhatsApp message: per office.
+        client.capture(
+            AnalyticsEvent.MEETING_REMINDERS_SENT,
+            distinct_id=f"tenant:{tenant_id}",
+            properties={
+                "$process_person_profile": False,
+                "$groups": {"tenant": tenant_id},
+                "emails": sent["emails"],
+                "whatsapp": sent["whatsapp"],
             },
         )
     if report.unfinished:

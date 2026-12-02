@@ -11,9 +11,11 @@ import logging
 from enum import StrEnum
 
 from fastapi import Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
+from starlette.exceptions import HTTPException
 
 
 class ErrorCode(StrEnum):
@@ -24,6 +26,8 @@ class ErrorCode(StrEnum):
     INVALID_SETTING_TEXT = "invalid_setting_text"  # a name blank or too long, a text too long
     SETTING_NAME_TAKEN = "setting_name_taken"  # another type (or stage) has that name
     SETTING_NOT_FOUND = "setting_not_found"  # an unknown type or stage, or a list that isn't whole
+    # "Avisos" (A48): a value out of its range, or the times out of order.
+    INVALID_NOTICE_SETTINGS = "invalid_notice_settings"
     SIGNUP_LINK_INVALID = "signup_link_invalid"  # an office signup link used, expired or unknown
     OFFICE_ADDRESS_TAKEN = "office_address_taken"  # another office has that address
     INVALID_OFFICE_ADDRESS = "invalid_office_address"  # not a usable subdomain, or reserved
@@ -31,6 +35,8 @@ class ErrorCode(StrEnum):
     CSRF_TOKEN_MISSING_OR_WRONG = "csrf_token_missing_or_wrong"
     INVALID_CREDENTIALS = "invalid_credentials"
     INVALID_REQUEST = "invalid_request"  # malformed body or missing fields: a bug, not the user
+    NOT_FOUND = "not_found"  # no such API address: a bug, or a tab left open over a deploy
+    METHOD_NOT_ALLOWED = "method_not_allowed"  # the address takes another method: likewise
     LINK_INVALID = "link_invalid"  # unknown, used, expired, replaced or another office's
     PASSWORD_TOO_SHORT = "password_too_short"
     CURRENT_PASSWORD_WRONG = "current_password_wrong"  # "Minha conta": not the current one
@@ -74,9 +80,17 @@ class ErrorCode(StrEnum):
     WRONG_PAGE_PASSWORD = "wrong_page_password"
     TOO_MANY_ATTEMPTS = "too_many_attempts"  # wait 15 minutes
     RECIPIENTS_FULL = "recipients_full"  # the project has as many addresses as it may (20)
+    INVALID_PHONE = "invalid_phone"  # not a WhatsApp number we can write to (A47)
+    WHATSAPP_FULL = "whatsapp_full"  # the project has as many numbers as it may (20)
+    # The number declined or replied SAIR: only the client can sign up again (A47).
+    WHATSAPP_REFUSED = "whatsapp_refused"
+    # Staff signed in on the page: they add a client's number in the painel, where
+    # the client is asked first (A47).
+    WHATSAPP_STAFF = "whatsapp_staff"
     PASSWORD_REQUIRED = "password_required"  # password access needs a password
     INVALID_DETAIL = "invalid_detail"  # unknown, repeated, or a value of the wrong kind
     INVALID_STAGE = "invalid_stage"  # unknown, already there, blank, or nowhere to move
+    STAGE_NAME_TAKEN = "stage_name_taken"  # another of the project's stages has it (case aside)
     INVALID_MEETING = "invalid_meeting"  # title 1-40, ends after it starts, web link
     FILES_UNAVAILABLE = "files_unavailable"  # Drive down or throttled: try again
     FILE_NOT_FOUND = "file_not_found"  # moved, deleted, or its link expired: reload
@@ -181,3 +195,17 @@ async def handle_api_error(_request: Request, error: ApiError) -> JSONResponse:
     if error.conflict_name is not None:
         body["conflict_name"] = error.conflict_name
     return JSONResponse(body, status_code=error.status_code, headers=error.headers)
+
+
+_ROUTING_CODES = {404: ErrorCode.NOT_FOUND, 405: ErrorCode.METHOD_NOT_ALLOWED}
+
+
+async def handle_http_error(request: Request, error: HTTPException) -> Response:
+    """The router's own answers (an unknown address, a method the address doesn't
+    take): under /api/ only the code, as every API error (plan section 17);
+    elsewhere (pages, the painel's shell) as before."""
+    if not request.url.path.startswith("/api/") or error.status_code >= 500:
+        return await http_exception_handler(request, error)
+    log.warning("%s %s answered %s", request.method, request.url.path, error.status_code)
+    code = _ROUTING_CODES.get(error.status_code, ErrorCode.INVALID_REQUEST)
+    return JSONResponse({"error": code.value}, status_code=error.status_code, headers=error.headers)

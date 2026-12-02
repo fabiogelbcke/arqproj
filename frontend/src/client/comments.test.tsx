@@ -1,5 +1,5 @@
 // Comments on stages and files (A49): a client signs with a name remembered on the
-// device, staff as the office and may remove any; switched off, nothing shows.
+// device, staff as the office and may remove any.
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18next from "i18next";
@@ -24,9 +24,8 @@ const PAGE: Page = {
   project_type_key: "renovation",
   description: "",
   cover_url: null,
-  features: ["comments"],
+  features: [],
   completed: false,
-  current_position: null,
   last_update: "2026-11-01T12:00:00Z",
   details: [],
   stages: [
@@ -38,6 +37,7 @@ const PAGE: Page = {
   proposal: null,
   proposal_url: null,
   archived: false,
+  whatsapp: false,
 };
 
 const said = (id: string, name: string, body: string, author: "client" | "staff" = "client") => ({
@@ -94,22 +94,6 @@ beforeEach(() => localStorage.clear());
 afterEach(() => vi.unstubAllGlobals());
 
 describe("comments", () => {
-  it("show nowhere while switched off for the office", async () => {
-    const off = {
-      stages: [
-        { position: 1, groups: [{ folder: null, files: [{ ...PLANTA, comments: null }] }], comments: null },
-        { position: 2, groups: [], comments: null },
-      ],
-    };
-    open({ features: [] }, {}, off);
-    const stage = await screen.findByRole("region", { name: "Briefing" });
-    await within(stage).findByRole("button", { name: "Abrir Planta.pdf" });
-    expect(within(stage).queryByRole("button", { name: /coment/i })).not.toBeInTheDocument();
-    await userEvent.click(within(stage).getByRole("button", { name: "Abrir Planta.pdf" }));
-    const preview = await screen.findByRole("dialog", { name: "Planta.pdf" });
-    expect(within(preview).queryByRole("region", { name: /Comentários/ })).not.toBeInTheDocument();
-  });
-
   it("let a client comment on a stage, asking the name once per device", async () => {
     // As the server: what was posted is listed from then on.
     const posted: ReturnType<typeof said>[] = [];

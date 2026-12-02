@@ -15,8 +15,16 @@ number, a webhook):
 
 Today's client updates are emails (decision A32: new files, a stage completed or
 reopened, the project completed, a meeting scheduled, changed or removed;
-batched 45 minutes, at most 2 hours). Nothing here is decided; a choice goes into
-the [register](multi-tenant-implementation-plan.md#2-decision-register).
+batched 45 minutes, at most 2 hours).
+
+**Client updates by WhatsApp were agreed on 2 Nov 2026 as decision A47** (in the
+[register](multi-tenant-implementation-plan.md#2-decision-register)) and built
+behind the `whatsapp_updates` feature: one Unio number, Meta directly, each
+client choosing email, WhatsApp or both, staff-added numbers confirmed by the
+client with a button, SAIR for every project, offices' own numbers left out. The
+register is the source for those (the texts were revised on 9 Nov 2026 after
+Fabio's answers); this page stays the research behind them.
+The file bot is still undecided.
 
 Prices come from Meta's pricing page and secondary sources checked on 28 Oct and
 1 Nov 2026. **Confirm them on Meta's rate card** (linked below). Meta can change
@@ -108,8 +116,10 @@ email (A17). Nothing in our volume needs a middleman.
 - A client adds a phone number and ticks "Receber pelo WhatsApp" on the project
   page, beside the existing "Novidades por e-mail" (A32). We keep the consent
   time and its source.
-- The first message confirms the opt-in, and every message says how to stop
-  ("Responda SAIR"). Replying SAIR stops them at once, through Meta's webhook.
+- The first message confirms the opt-in, and it and every update say how to
+  stop ("Responda SAIR", in the footer; not the question to a number staff
+  added, which has its own "Não quero"). Replying SAIR stops them at once,
+  through Meta's webhook.
 - Staff can add a client's number, but the client opts in from the page.
   Unsolicited WhatsApp messages get numbers reported and blocked.
 - Each recipient chooses email, WhatsApp or both, so nobody gets everything
@@ -125,6 +135,19 @@ Estudo Preliminar. Veja em alinea.myunio.app/casa-jardim". The same 45-minute
 batching applies, so one message covers a burst of uploads. No promotional
 text, or it becomes marketing.
 
+**Meeting reminders (A48)**: three more templates, without the "responda SAIR"
+footer (A47 keeps it to the welcome and the updates). Their texts are in the
+table of templates as submitted, below. Examples for Meta: {{1}} "Apresentação
+do layout", {{2}} "Casa Jardim", {{3}} "Alinea Arquitetos", {{4}} "hoje às
+14:00" (or "amanhã às 08:00"; "14:00" for the video one), {{5}} "Rua XV de
+Novembro, 100, Joinville". Until they are approved, a reminder by WhatsApp fails
+and is logged; the email still goes.
+
+**What can change without Meta** ("Configurações" → "Avisos" in the operator
+dashboard): the batching windows, the reminder times, the days before an
+unanswered question is asked again, and which news goes by WhatsApp. Only the
+templates' fixed text needs approval.
+
 ## Setting up with Meta (outside the code)
 
 Both features share this setup. No setup or monthly fee and no App Review (we
@@ -137,14 +160,80 @@ businesses' numbers, which offices' own numbers would need later).
 | Developer app with WhatsApp | Asks for a privacy policy URL; ours mentions WhatsApp first | ~30 min |
 | Phone number | A number not on WhatsApp, confirmed once by SMS or voice call (below) | ~10 min |
 | Display name | "Unio", reviewed by Meta | Usually 1–2 days |
-| Payment method | A card in WhatsApp Manager, or BRL billing | ~5 min |
-| Templates | The Portuguese update texts, approved automatically | Minutes, at most ~24 h |
+| Payment method | A card in WhatsApp Manager, billed in **BRL** (below) | ~5 min |
+| Templates | `unio_projeto_atualizado` (button "Abrir o projeto"), `unio_projeto_atualizado_reuniao` (also "Adicionar à agenda"), `unio_cadastro_confirmado`, `unio_confirmar_cadastro` (buttons "Quero receber" / "Não quero"), and the meeting reminders (A48) `unio_lembrete_reuniao` ("Abrir o projeto"), `unio_lembrete_local` (also "Ver no mapa") and `unio_lembrete_video` ("Entrar na reunião"), as submitted (below). Each link button's address is `https://myunio.app/w/{{1}}` (staging's test templates: staging's own address) | Minutes, at most ~24 h |
 | Access token and webhook | A permanent token in Secret Manager, our webhook registered with Meta | Part of the coding |
 | Business verification (later) | Below | A few days to ~2 weeks |
+
+**Billing currency: BRL** (set up 25–26 Nov 2026). Meta bills Brazilian
+accounts in reais through Facebook Brasil, and the currency can't be changed in
+the dashboard once set (only through Meta's Currency Migration API). Brazil-billed
+accounts not in BRL stop delivering messages from 1 July 2027
+([pricing](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing)),
+so a new Messaging account for Unio must be created in BRL too.
+
+**Set up (25–26 Nov 2026).** Business portfolio "Unio", its app "Unio"
+(subscribed to the account's events; still in development mode, no webhook
+address yet), billing in BRL. The number is **+55 47 3170-4880** (Numio,
+virtual landline, verified by voice call), phone number ID `1496834270177830`,
+used by staging and production alike: only `WHATSAPP_TEST_NUMBERS` receive
+staging's messages. Its display name "Unio" awaits Meta's review. A Meta-issued
+US number (+1 555-845-0878) from the setup is on the account too, unused, to be
+deleted: an unverified business has room for 2 numbers.
+
+**Templates as submitted (26 Nov 2026)**, pt_BR, Utility. Meta refuses a body
+that starts or ends with a variable, or has two variables with only spaces or
+punctuation between them, so the texts approved on 9 Nov were reworded
+(`test_whatsapp.py` checks ours). Meta's automatic check also put the first
+versions of the updates, the welcome and the question in **Marketing**
+(`unio_atualizacao`, `unio_atualizacao_reuniao`, `unio_boas_vindas`,
+`unio_convite`: about 9× the price, and capped per person), though they are
+event-driven notices; they were redone under the names below, worded like Meta's
+Utility examples ("account alerts or updates", an opt-in confirmed), and the
+old four are not used. Should one still come back Marketing, request a review in
+Business Support Home → Template Category Updates (60 days). The footer "Para não receber mais estas
+mensagens, responda SAIR." goes on the welcome and the updates only; every link
+button opens `https://myunio.app/w/{{1}}`.
+
+| Template | Text | Footer | Buttons |
+| --- | --- | --- | --- |
+| `unio_projeto_atualizado` | Olá! O projeto {{1}}, de {{2}}, foi atualizado. O que mudou: {{3}}. Confira os detalhes na página do projeto. | Yes | Abrir o projeto |
+| `unio_projeto_atualizado_reuniao` | (the same) | Yes | Abrir o projeto, Adicionar à agenda |
+| `unio_cadastro_confirmado` | Olá! Cadastro confirmado: você vai receber aqui as atualizações do projeto {{1}}, de {{2}}, sobre arquivos, etapas e reuniões. | Yes | none |
+| `unio_confirmar_cadastro` | Olá! {{1}} cadastrou este número para receber as atualizações do projeto {{2}} pelo WhatsApp. Confirma que deseja receber? | No | Quero receber, Não quero (quick replies) |
+| `unio_lembrete_reuniao` | Olá! Este é um lembrete da reunião {{1}} do projeto {{2}}, de {{3}}, marcada para {{4}}. Os detalhes estão na página do projeto. | No | Abrir o projeto |
+| `unio_lembrete_local` | Olá! Este é um lembrete da reunião {{1}} do projeto {{2}}, de {{3}}, marcada para {{4}}, em {{5}}. Os detalhes estão na página do projeto. | No | Abrir o projeto, Ver no mapa |
+| `unio_lembrete_video` | Olá! A reunião {{1}} do projeto {{2}}, de {{3}}, começa às {{4}}. Use o botão abaixo para entrar. | No | Entrar na reunião |
+
+English versions wait for an office in English.
 
 **Building needs no number yet.** Meta's free test number, created with the
 app, messages up to 5 numbers we register, which is enough to build and test
 both features.
+
+### An email address of Unio's own
+
+The Meta business portfolio, the number's provider and Google Cloud should
+belong to an address of Unio's, not a person's, so they outlive whoever set
+them up. **Chosen (11 Nov 2026): Zoho Mail's free plan** on myunio.app, the
+cheapest with an inbox of its own and sending. Use its address for the Meta
+portfolio and the number.
+
+The domain's DNS is at GoDaddy. Zoho's records there: its verification TXT,
+MX `mx.zoho.com` (10), `mx2.zoho.com` (20), `mx3.zoho.com` (50), the SPF on
+`myunio.app` (GoDaddy's SPF include, which includes `zohomail.com`) and DKIM at
+`zmail._domainkey`. The app's own emails go out through Resend on
+`send.myunio.app` and `resend._domainkey`, which the inbox doesn't touch: leave
+those records as they are. Another mail service's MX records would take the
+domain's mail from Zoho: one service at a time.
+
+| Option | Cost | Notes |
+| --- | --- | --- |
+| **Zoho Mail Forever Free** | Free | Chosen. Inbox and sending, up to 5 users, 5 GB each; webmail and Zoho's app only (no IMAP) |
+| Zoho Mail Lite | ~US$1 a user a month | Adds IMAP, to read it in Gmail or Apple Mail |
+| Google Workspace Business Starter | ~R$40 a user a month | A Gmail inbox on myunio.app; for when someone else takes the account over |
+| Forwarding (ImprovMX) | Free | Mail reaches an existing Gmail; receive only |
+
 
 ### The number
 
@@ -198,7 +287,8 @@ a MEI can hold this activity is for the accountant.
 ### Rules that can cost us the number
 
 - **Quality rating.** Many blocks or reports lower our limits, then block the
-  number. Hence opt-in by the client and "Responda SAIR" in every message.
+  number. Hence opt-in by the client and "Responda SAIR" in the welcome and
+  every update.
 - **Templates stay utility.** One promotional line gets a template
   recategorized as marketing, at about 8× the price.
 
@@ -210,7 +300,7 @@ A second delivery channel on the existing pipeline (plan section 14):
 File uploaded / stage completed
         │
         ▼
-ProjectEvent ──► NotificationBatch (45 min quiet, 2 h max)       ← exists
+ProjectEvent ──► NotificationBatch (45 min quiet, 2 h max: "Avisos")
         │
         ▼  batch due (maintenance, every 10 minutes)
 For each recipient:

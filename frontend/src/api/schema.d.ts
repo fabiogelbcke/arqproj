@@ -252,6 +252,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/settings/notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Notice Settings */
+        get: operations["notice_settings_api_admin_settings_notices_get"];
+        /** Change Notice Settings */
+        put: operations["change_notice_settings_api_admin_settings_notices_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/office-signup/check": {
         parameters: {
             query?: never;
@@ -935,6 +953,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/pages/{slug}/whatsapp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Subscribe Whatsapp
+         * @description Listed at once and sent the welcome, as an email is (A47). Signing up is
+         *     the client's own choice, so it also lifts a SAIR they sent before; staff signed
+         *     in can't make it for them (they add the number in the painel, and the client
+         *     is asked).
+         */
+        post: operations["subscribe_whatsapp_api_pages__slug__whatsapp_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pages/{slug}/shares": {
         parameters: {
             query?: never;
@@ -1102,7 +1143,10 @@ export interface paths {
         /** Upload Cover */
         put: operations["upload_cover_api_projects__project_id__cover_put"];
         post?: never;
-        /** Remove Cover */
+        /**
+         * Remove Cover
+         * @description The cover goes; an archived project keeps its own, as its other content.
+         */
         delete: operations["remove_cover_api_projects__project_id__cover_delete"];
         options?: never;
         head?: never;
@@ -1262,6 +1306,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/proposal-archived": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Archive
+         * @description "Arquivar" and "Desarquivar" in the Propostas tab: the proposal goes under
+         *     "Arquivadas", or back to its group. Its outcome stays as it was; one not
+         *     accepted is offline for clients meanwhile. Doing it twice changes nothing.
+         */
+        put: operations["archive_api_projects__project_id__proposal_archived_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/accept-proposal": {
         parameters: {
             query?: never;
@@ -1295,7 +1361,8 @@ export interface paths {
         /**
          * Change Presets
          * @description The office's services, in order ("Salvar como padrão"). An empty list goes
-         *     back to the built-in one.
+         *     back to the built-in one. One save at a time: two at once would each insert
+         *     their list after the other's delete (one service per place, 0057).
          */
         put: operations["change_presets_api_proposal_presets_put"];
         post?: never;
@@ -1914,30 +1981,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/projects/{project_id}/progress": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Progress
-         * @deprecated
-         * @description The previous release's progress, for a tab still running its code during a
-         *     deploy (A30); remove in the release after independent stages. "advance" and
-         *     "complete" complete the first open stage; "back" and "reopen" reopen the last
-         *     completed one.
-         */
-        post: operations["progress_api_projects__project_id__progress_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/projects/{project_id}/stages/{position}/uploads": {
         parameters: {
             query?: never;
@@ -2310,8 +2353,7 @@ export interface components {
             slug: string;
             /** Name */
             name: string;
-            /** Status */
-            status: string;
+            status: components["schemas"]["TenantStatus"];
             /**
              * Created At
              * Format: date-time
@@ -2329,12 +2371,9 @@ export interface components {
             projects: {
                 [key: string]: number;
             };
-            /** Storage */
-            storage: string;
-            /** Writer Status */
-            writer_status: string | null;
-            /** Reader Status */
-            reader_status: string | null;
+            storage: components["schemas"]["StorageKind"] | null;
+            writer_status: components["schemas"]["WriterStatus"] | null;
+            reader_status: components["schemas"]["ReaderStatus"] | null;
             /** Drive Account */
             drive_account: string | null;
             /** Last Activity At */
@@ -2379,8 +2418,7 @@ export interface components {
             /** Email */
             email: string;
             role: components["schemas"]["Role"];
-            /** Status */
-            status: string;
+            status: components["schemas"]["StaffStatus"];
             /** Last Seen At */
             last_seen_at: string | null;
         };
@@ -2406,6 +2444,11 @@ export interface components {
              * Format: uuid
              */
             tenant_id: string;
+        };
+        /** ArchiveIn */
+        ArchiveIn: {
+            /** Archived */
+            archived: boolean;
         };
         /**
          * Author
@@ -2782,7 +2825,7 @@ export interface components {
          * ErrorCode
          * @enum {string}
          */
-        ErrorCode: "operator_action_conflict" | "operator_action_failed" | "operator_actions_unavailable" | "invalid_setting_text" | "setting_name_taken" | "setting_not_found" | "signup_link_invalid" | "office_address_taken" | "invalid_office_address" | "not_signed_in" | "csrf_token_missing_or_wrong" | "invalid_credentials" | "invalid_request" | "link_invalid" | "password_too_short" | "current_password_wrong" | "email_unchanged" | "owner_only" | "drive_not_configured" | "signin_not_configured" | "drive_denied" | "drive_link_invalid" | "drive_connect_failed" | "drive_share_failed" | "drive_other_account" | "drive_not_connected" | "drive_expired" | "drive_unreadable" | "invalid_office_name" | "invalid_email" | "logo_wrong_type" | "logo_too_large" | "invalid_project_name" | "invalid_client_name" | "unknown_project_type" | "invalid_custom_type" | "unknown_stage" | "unknown_member" | "feature_off" | "invalid_slug" | "project_name_taken" | "slug_taken" | "project_not_found" | "project_changed" | "invalid_status_change" | "project_has_no_folder" | "project_archived" | "cover_wrong_type" | "cover_too_large" | "cover_photo_not_found" | "page_not_found" | "page_locked" | "page_unavailable" | "wrong_page_password" | "too_many_attempts" | "recipients_full" | "password_required" | "invalid_detail" | "invalid_stage" | "invalid_meeting" | "files_unavailable" | "file_not_found" | "file_too_large" | "version_type_mismatch" | "invalid_file_name" | "hidden_file_name" | "stage_has_no_folder" | "invalid_folder_name" | "folder_exists" | "folder_not_found" | "folder_not_ours" | "upload_failed" | "file_not_ours" | "file_not_ours_to_move" | "file_name_invalid" | "file_name_taken" | "file_not_ours_to_rename" | "comparison_exists" | "comparison_not_image" | "comparison_title_invalid" | "comparison_label_invalid" | "comparison_not_ours" | "invalid_staff_name" | "already_staff" | "not_an_invite" | "join_link_invalid" | "account_exists" | "email_unconfirmed" | "support_account" | "email_code_wrong" | "email_code_expired" | "email_code_recent" | "email_not_sent" | "already_confirmed" | "share_not_found" | "share_too_large" | "share_files_changed" | "share_daily_limit" | "share_locked" | "wrong_share_password" | "proposal_not_found" | "proposal_accepted" | "portfolio_full" | "portfolio_entry_not_found" | "comment_not_found" | "invalid_comment" | "comment_not_yours" | "too_many_comments" | "portfolio_video_refused" | "portfolio_link_invalid" | "portfolio_photo_compared" | "portfolio_section_not_found" | "portfolio_section_exists" | "portfolio_section_not_empty";
+        ErrorCode: "operator_action_conflict" | "operator_action_failed" | "operator_actions_unavailable" | "invalid_setting_text" | "setting_name_taken" | "setting_not_found" | "invalid_notice_settings" | "signup_link_invalid" | "office_address_taken" | "invalid_office_address" | "not_signed_in" | "csrf_token_missing_or_wrong" | "invalid_credentials" | "invalid_request" | "not_found" | "method_not_allowed" | "link_invalid" | "password_too_short" | "current_password_wrong" | "email_unchanged" | "owner_only" | "drive_not_configured" | "signin_not_configured" | "drive_denied" | "drive_link_invalid" | "drive_connect_failed" | "drive_share_failed" | "drive_other_account" | "drive_not_connected" | "drive_expired" | "drive_unreadable" | "invalid_office_name" | "invalid_email" | "logo_wrong_type" | "logo_too_large" | "invalid_project_name" | "invalid_client_name" | "unknown_project_type" | "invalid_custom_type" | "unknown_stage" | "unknown_member" | "feature_off" | "invalid_slug" | "project_name_taken" | "slug_taken" | "project_not_found" | "project_changed" | "invalid_status_change" | "project_has_no_folder" | "project_archived" | "cover_wrong_type" | "cover_too_large" | "cover_photo_not_found" | "page_not_found" | "page_locked" | "page_unavailable" | "wrong_page_password" | "too_many_attempts" | "recipients_full" | "invalid_phone" | "whatsapp_full" | "whatsapp_refused" | "whatsapp_staff" | "password_required" | "invalid_detail" | "invalid_stage" | "stage_name_taken" | "invalid_meeting" | "files_unavailable" | "file_not_found" | "file_too_large" | "version_type_mismatch" | "invalid_file_name" | "hidden_file_name" | "stage_has_no_folder" | "invalid_folder_name" | "folder_exists" | "folder_not_found" | "folder_not_ours" | "upload_failed" | "file_not_ours" | "file_not_ours_to_move" | "file_name_invalid" | "file_name_taken" | "file_not_ours_to_rename" | "comparison_exists" | "comparison_not_image" | "comparison_title_invalid" | "comparison_label_invalid" | "comparison_not_ours" | "invalid_staff_name" | "already_staff" | "not_an_invite" | "join_link_invalid" | "account_exists" | "email_unconfirmed" | "support_account" | "email_code_wrong" | "email_code_expired" | "email_code_recent" | "email_not_sent" | "already_confirmed" | "share_not_found" | "share_too_large" | "share_files_changed" | "share_daily_limit" | "share_locked" | "wrong_share_password" | "proposal_not_found" | "proposal_accepted" | "portfolio_full" | "portfolio_entry_not_found" | "comment_not_found" | "invalid_comment" | "comment_not_yours" | "too_many_comments" | "portfolio_video_refused" | "portfolio_link_invalid" | "portfolio_photo_compared" | "portfolio_section_not_found" | "portfolio_section_exists" | "portfolio_section_not_empty";
         /** ErrorOut */
         ErrorOut: {
             error: components["schemas"]["ErrorCode"];
@@ -2802,15 +2845,20 @@ export interface components {
          *     Remove a feature from here once every office has it.
          * @enum {string}
          */
-        Feature: "project_members" | "proposals" | "cover_band" | "before_after" | "comments";
+        Feature: "project_members" | "cover_band" | "whatsapp_updates";
+        /**
+         * FileKind
+         * @description How the page shows a file.
+         * @enum {string}
+         */
+        FileKind: "image" | "pdf" | "other";
         /** FileOut */
         FileOut: {
             /** Key */
             key: string;
             /** Name */
             name: string;
-            /** Kind */
-            kind: string;
+            kind: components["schemas"]["FileKind"];
             /** Size */
             size: number | null;
             /**
@@ -2998,6 +3046,12 @@ export interface components {
             kind: components["schemas"]["LinkKind"];
         };
         /**
+         * LinkState
+         * @description A share link, as the dashboard counts them.
+         * @enum {string}
+         */
+        LinkState: "active" | "expired" | "disabled";
+        /**
          * Locale
          * @description Languages the site's own text is translated into. Text an office writes
          *     itself is shown as written.
@@ -3113,11 +3167,7 @@ export interface components {
             /** Email */
             email: string;
             role: components["schemas"]["Role"];
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "active" | "invited" | "unconfirmed";
+            status: components["schemas"]["StaffStatus"];
             /** Me */
             me: boolean;
         };
@@ -3176,6 +3226,46 @@ export interface components {
             /** Notes */
             notes: string;
         };
+        /** NoticeSettingsIn */
+        NoticeSettingsIn: {
+            /** Quiet Minutes */
+            quiet_minutes: number;
+            /** Hold Minutes */
+            hold_minutes: number;
+            /** Reminder Morning */
+            reminder_morning: string;
+            /** Reminder Evening */
+            reminder_evening: string;
+            /** Reminder Before Minutes */
+            reminder_before_minutes: number;
+            /** Ask Again Days */
+            ask_again_days: number;
+            /** Whatsapp News */
+            whatsapp_news: components["schemas"]["WhatsAppNews"][];
+        };
+        /** NoticeSettingsOut */
+        NoticeSettingsOut: {
+            /** Quiet Minutes */
+            quiet_minutes: number;
+            /** Hold Minutes */
+            hold_minutes: number;
+            /** Reminder Morning */
+            reminder_morning: string;
+            /** Reminder Evening */
+            reminder_evening: string;
+            /** Reminder Before Minutes */
+            reminder_before_minutes: number;
+            /** Ask Again Days */
+            ask_again_days: number;
+            /** Whatsapp News */
+            whatsapp_news: components["schemas"]["WhatsAppNews"][];
+            /** Can Change */
+            can_change: boolean;
+            /** Limits */
+            limits: {
+                [key: string]: number[];
+            };
+        };
         /** OfficeDetailsOut */
         OfficeDetailsOut: {
             /** Address */
@@ -3217,6 +3307,13 @@ export interface components {
             /** Has Project */
             has_project: boolean;
         };
+        /**
+         * OperatorAction
+         * @description What an operator can do to an office from its page (A38). Recorded in the
+         *     audit log as written here.
+         * @enum {string}
+         */
+        OperatorAction: "owner_link" | "suspend" | "restore" | "delete" | "feature_on" | "feature_off" | "support_owner" | "support_member";
         /** OperatorOut */
         OperatorOut: {
             /** Email */
@@ -3287,8 +3384,6 @@ export interface components {
              * @default false
              */
             archived: boolean;
-            /** Current Position */
-            current_position: number | null;
             /**
              * Last Update
              * Format: date-time
@@ -3312,6 +3407,11 @@ export interface components {
             proposal?: components["schemas"]["ProposalOut"] | null;
             /** Proposal Url */
             proposal_url?: string | null;
+            /**
+             * Whatsapp
+             * @default false
+             */
+            whatsapp: boolean;
             staff?: components["schemas"]["StaffView"] | null;
         };
         /** PasswordChangeIn */
@@ -3421,16 +3521,6 @@ export interface components {
             /** Services */
             services: components["schemas"]["Service"][];
         };
-        /** ProgressIn */
-        ProgressIn: {
-            /** Row Version */
-            row_version: number;
-            /**
-             * Action
-             * @enum {string}
-             */
-            action: "advance" | "back" | "complete" | "reopen";
-        };
         /** ProjectChange */
         ProjectChange: {
             /** Row Version */
@@ -3449,6 +3539,8 @@ export interface components {
             recipients?: string[] | null;
             /** Members */
             members?: string[] | null;
+            /** Whatsapp */
+            whatsapp?: string[] | null;
         };
         /** ProjectCompletionIn */
         ProjectCompletionIn: {
@@ -3515,10 +3607,6 @@ export interface components {
             stage_count: number;
             /** Completed Stage Count */
             completed_stage_count: number;
-            /** Current Position */
-            current_position: number | null;
-            /** Current Stage Title */
-            current_stage_title: string | null;
             next_meeting: components["schemas"]["NextMeeting"] | null;
             /**
              * Created At
@@ -3541,6 +3629,11 @@ export interface components {
              * @default []
              */
             members: components["schemas"]["MemberRef"][];
+            /**
+             * Whatsapp
+             * @default []
+             */
+            whatsapp: components["schemas"]["WhatsAppOut"][];
         };
         /** ProjectTypeOption */
         ProjectTypeOption: {
@@ -3566,6 +3659,13 @@ export interface components {
         ProposalContent: {
             /** Client Name */
             client_name: string;
+            /**
+             * Location
+             * @default
+             */
+            location: string;
+            /** Area */
+            area?: number | null;
             /**
              * City
              * @default
@@ -3637,6 +3737,8 @@ export interface components {
             date_line: string;
             /** Client Name */
             client_name: string;
+            /** Work Line */
+            work_line: string;
             /** Intro */
             intro: string;
             /** Services */
@@ -3691,6 +3793,8 @@ export interface components {
             created_at: string;
             /** Row Version */
             row_version: number;
+            /** Archived */
+            archived: boolean;
         };
         /**
          * ProposalStart
@@ -3700,6 +3804,13 @@ export interface components {
         ProposalStart: {
             /** Client Name */
             client_name: string;
+            /**
+             * Location
+             * @default
+             */
+            location: string;
+            /** Area */
+            area?: number | null;
             /**
              * City
              * @default
@@ -3916,8 +4027,7 @@ export interface components {
             key: string;
             /** Name */
             name: string;
-            /** Kind */
-            kind: string;
+            kind: components["schemas"]["FileKind"];
             /** Size */
             size: number | null;
             /**
@@ -4099,6 +4209,13 @@ export interface components {
             total: number | null;
         };
         /**
+         * StaffStatus
+         * @description Where a staff account stands, as the team list and the operator dashboard
+         *     show it.
+         * @enum {string}
+         */
+        StaffStatus: "invited" | "unconfirmed" | "active";
+        /**
          * StaffView
          * @description Only for the office's signed-in staff: what the staff bar needs.
          */
@@ -4186,11 +4303,7 @@ export interface components {
         };
         /** TenantActionIn */
         TenantActionIn: {
-            /**
-             * Action
-             * @enum {string}
-             */
-            action: "owner_link" | "suspend" | "restore" | "delete" | "feature_on" | "feature_off" | "support_owner" | "support_member";
+            action: components["schemas"]["OperatorAction"];
             /**
              * Confirmation
              * @default
@@ -4218,6 +4331,11 @@ export interface components {
             logo_dark_url: string | null;
             analytics: components["schemas"]["VisitorAnalyticsOut"] | null;
         };
+        /**
+         * TenantStatus
+         * @enum {string}
+         */
+        TenantStatus: "active" | "suspended";
         /** TokenIn */
         TokenIn: {
             /** Token */
@@ -4358,6 +4476,29 @@ export interface components {
              */
             tenant_id: string;
         };
+        /** WhatsAppIn */
+        WhatsAppIn: {
+            /** Phone */
+            phone: string;
+        };
+        /**
+         * WhatsAppNews
+         * @description What may go by WhatsApp (A48): each update's news, and the reminders.
+         * @enum {string}
+         */
+        WhatsAppNews: "files" | "stages" | "project" | "meetings" | "reminders";
+        /** WhatsAppOut */
+        WhatsAppOut: {
+            /** Phone */
+            phone: string;
+            state: components["schemas"]["WhatsAppState"];
+        };
+        /**
+         * WhatsAppState
+         * @description Where a client's number stands, as the painel shows it (A47).
+         * @enum {string}
+         */
+        WhatsAppState: "invited" | "subscribed" | "declined" | "stopped" | "unreachable";
         /**
          * WriterStatus
          * @description The office's own grant, used to create folders and upload.
@@ -5339,6 +5480,113 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SiteCatalogOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    notice_settings_api_admin_settings_notices_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoticeSettingsOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    change_notice_settings_api_admin_settings_notices_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoticeSettingsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoticeSettingsOut"];
                 };
             };
             /** @description Unauthorized */
@@ -6629,15 +6877,6 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorOut"];
                 };
             };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorOut"];
-                };
-            };
             /** @description Unprocessable Content */
             422: {
                 headers: {
@@ -7552,6 +7791,75 @@ export interface operations {
             };
         };
     };
+    subscribe_whatsapp_api_pages__slug__whatsapp_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WhatsAppIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
     project_shares_api_pages__slug__shares_get: {
         parameters: {
             query?: never;
@@ -8370,15 +8678,6 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorOut"];
                 };
             };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorOut"];
-                };
-            };
         };
     };
     generator_api_projects__project_id__proposal_get: {
@@ -8631,6 +8930,57 @@ export interface operations {
                 content: {
                     "application/pdf": unknown;
                 };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    archive_api_projects__project_id__proposal_archived_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArchiveIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Unauthorized */
             401: {
@@ -10765,66 +11115,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ProjectCompletionIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorOut"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorOut"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorOut"];
-                };
-            };
-            /** @description Unprocessable Content */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorOut"];
-                };
-            };
-        };
-    };
-    progress_api_projects__project_id__progress_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ProgressIn"];
             };
         };
         responses: {

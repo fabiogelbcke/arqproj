@@ -22,10 +22,12 @@
   "pagePassword": 25,
   "pagePasswordMin": 6,
   "recipients": 20,
+  "phone": 40,
   "shareLabel": 60,
   "shareBytes": 314572800,
   "shareFiles": 200,
   "proposalClient": 80,
+  "proposalLocation": 120,
   "proposalCity": 60,
   "proposalAddress": 120,
   "proposalPhone": 40,
@@ -36,6 +38,7 @@
   "proposalServices": 40,
   "proposalPayments": 24,
   "proposalNotIncluded": 20,
+  "proposalAmount": 9999999999,
   "serviceTitle": 80,
   "serviceDescription": 1000
 }

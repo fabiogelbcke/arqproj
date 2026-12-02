@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
@@ -22,9 +23,17 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.analytics import AnalyticsEvent, capture
 from backend.db.engine import get_tenant_session
 from backend.identity.models import User
-from backend.notifications.models import RECIPIENTS_MAX, ProjectRecipient, RecipientStatus
+from backend.notifications import whatsapp_updates
+from backend.notifications.models import (
+    RECIPIENTS_MAX,
+    ProjectRecipient,
+    ProjectWhatsApp,
+    RecipientStatus,
+    WhatsAppStatus,
+)
 from backend.projects.creation import (
     CreationProblem,
     FolderMaker,
@@ -50,6 +59,7 @@ from backend.projects.models import (
     ProjectTypeStage,
     StageDef,
 )
+from backend.settings import Settings
 from backend.storage.google_connect import ConnectError
 from backend.storage.models import ReaderStatus, StorageConnection, StorageKind
 from backend.tenancy.models import Feature, Locale
@@ -79,6 +89,21 @@ class RecipientOut(BaseModel):
     subscribed: bool
 
 
+class WhatsAppState(StrEnum):
+    """Where a client's number stands, as the painel shows it (A47)."""
+
+    INVITED = "invited"  # asked, no answer yet: "Aguardando confirmação"
+    SUBSCRIBED = "subscribed"
+    DECLINED = "declined"  # answered "Não quero"
+    STOPPED = "stopped"  # replied SAIR, to any project
+    UNREACHABLE = "unreachable"  # no WhatsApp on that number
+
+
+class WhatsAppOut(BaseModel):
+    phone: str  # international digits: 5511912345678
+    state: WhatsAppState
+
+
 class MemberRef(BaseModel):
     id: uuid.UUID
     name: str
@@ -97,10 +122,6 @@ class ProjectSummary(BaseModel):
     project_type_label: str
     stage_count: int
     completed_stage_count: int  # stages marked as completed, in any order (0032)
-    # The previous release's current stage (A30), for one release: the first stage
-    # still open (its title), else the last.
-    current_position: int | None
-    current_stage_title: str | None
     next_meeting: NextMeeting | None
     created_at: datetime
     # The last change a client can see (A28); None until there is one.
@@ -116,6 +137,9 @@ class ProjectSummary(BaseModel):
     responsible: str | None = None
     # Who works on it, by name (A41); empty unless the office has the feature (A40).
     members: list[MemberRef] = []
+    # The client's WhatsApp numbers (A47), in the order they were added; empty
+    # unless the office has the feature (A40).
+    whatsapp: list[WhatsAppOut] = []
 
 
 class StageOption(BaseModel):
@@ -148,14 +172,16 @@ class ProjectIn(BaseModel):
     project_type: str = Field(max_length=100)
     # "Outro"'s name (2 Nov 2026); ignored for a built-in type.
     custom_type: str | None = Field(default=None, max_length=500)
-    stages: list[str] = Field(max_length=50)
+    stages: list[Annotated[str, Field(max_length=100)]] = Field(max_length=50)
     # The office's own stages, named as typed: after the built-in ones.
     custom_stages: list[Annotated[str, Field(max_length=STAGE_TITLE_MAX)]] = Field(
         default=[], max_length=20
     )
     slug: str = Field(max_length=200)
     # The client's addresses for updates (A32), optional.
-    recipients: list[str] = Field(default=[], max_length=RECIPIENTS_MAX)
+    recipients: list[Annotated[str, Field(max_length=500)]] = Field(
+        default=[], max_length=RECIPIENTS_MAX
+    )
     # "Começa como proposta" (A42): the page shows only the proposal until accepted.
     proposal: bool = False
     # Made by the screen once per dialog: a retried or double-sent request
@@ -169,7 +195,10 @@ async def summaries(
     only: uuid.UUID | None = None,
     *,
     archived: bool = False,
+    settings: Settings | None = None,
 ) -> list[ProjectSummary]:
+    """The painel's cards. With `settings`, a WhatsApp number that replied SAIR
+    shows as stopped (its hash needs the app's secret)."""
     locale = tenant.locale
     query = (
         select(Project, ProjectSlug.slug, ProjectTypeDef.labels)
@@ -208,18 +237,6 @@ async def summaries(
             )
         ).all()
     )
-    first_open = {
-        stage.project_id: (stage, titles)
-        for stage, titles in (
-            await db.execute(
-                select(ProjectStage, StageDef.titles)
-                .outerjoin(StageDef, StageDef.key == ProjectStage.builtin_key)
-                .where(ProjectStage.project_id.in_(ids), ProjectStage.completed_at.is_(None))
-                .order_by(ProjectStage.project_id, ProjectStage.position)
-                .ext(distinct_on(ProjectStage.project_id))
-            )
-        ).all()
-    }
     meetings = {
         meeting.project_id: NextMeeting(title=meeting.title, starts_at=meeting.starts_at)
         for meeting in await db.scalars(
@@ -261,6 +278,28 @@ async def summaries(
                 subscribed=recipient.status is RecipientStatus.SUBSCRIBED,
             )
         )
+    whatsapp: dict[uuid.UUID, list[WhatsAppOut]] = {}
+    if tenant.has(Feature.WHATSAPP_UPDATES):
+        numbers = list(
+            await db.scalars(
+                select(ProjectWhatsApp)
+                .where(ProjectWhatsApp.project_id.in_(ids))
+                .order_by(ProjectWhatsApp.created_at, ProjectWhatsApp.phone)
+            )
+        )
+        found: dict = {}
+        if settings is not None and numbers:
+            found = await whatsapp_updates.stops(db, settings, {n.phone for n in numbers})
+        for number in numbers:
+            state = WhatsAppState(number.status.value)
+            if (
+                whatsapp_updates.stopped(number, found)
+                and number.status is not WhatsAppStatus.DECLINED
+            ):
+                state = WhatsAppState.STOPPED
+            whatsapp.setdefault(number.project_id, []).append(
+                WhatsAppOut(phone=number.phone, state=state)
+            )
     return [
         ProjectSummary(
             id=project.id,
@@ -273,16 +312,6 @@ async def summaries(
             project_type_label=project.custom_type or _text(labels, locale),
             stage_count=counts.get(project.id, 0),
             completed_stage_count=completed.get(project.id, 0),
-            current_position=(
-                first_open[project.id][0].position
-                if project.id in first_open
-                else counts.get(project.id) or None
-            ),
-            current_stage_title=(
-                first_open[project.id][0].title or _text(first_open[project.id][1], locale)
-                if project.id in first_open
-                else None
-            ),
             next_meeting=meetings.get(project.id),
             created_at=project.created_at,
             last_activity_at=project.last_activity_at,
@@ -292,6 +321,7 @@ async def summaries(
             recipients=recipients.get(project.id, []),
             responsible=responsible.get(project.id),
             members=members.get(project.id, []),
+            whatsapp=whatsapp.get(project.id, []),
         )
         for project, slug, labels in rows
     ]
@@ -306,13 +336,14 @@ def cover_url(project: Project) -> str | None:
 
 @router.get("/projects", responses=documented(401))
 async def projects(
+    request: Request,
     archived: bool = False,
     _staff: CurrentStaff = Depends(current_staff),
     tenant: CurrentTenant = Depends(current_tenant),
     db: AsyncSession = Depends(get_tenant_session),
 ) -> list[ProjectSummary]:
     """The office's projects; with `archived=true`, the archived ones too."""
-    return await summaries(db, tenant, archived=archived)
+    return await summaries(db, tenant, archived=archived, settings=request.app.state.settings)
 
 
 @router.get("/project-types", responses=documented(401))
@@ -383,8 +414,6 @@ async def new_project(
     tenant: CurrentTenant = Depends(current_tenant),
     db: AsyncSession = Depends(get_tenant_session),
 ) -> ProjectSummary:
-    if body.proposal and not tenant.has(Feature.PROPOSALS):
-        raise ApiError(409, ErrorCode.FEATURE_OFF)  # "Nova proposta" is switched on per office
     maker, root = await _folders(request, db)
     new = NewProject(
         name=body.name,
@@ -403,23 +432,22 @@ async def new_project(
     except CreationProblem as problem:
         taken = problem.code in (ErrorCode.SLUG_TAKEN, ErrorCode.PROJECT_NAME_TAKEN)
         status = 409 if taken else 422
-        raise ApiError(status, ErrorCode(problem.code), problem.conflict_name) from None
+        raise ApiError(status, problem.code, problem.conflict_name) from None
     except ConnectError as error:
         log.error("creating project folders failed for %s: %s", tenant.slug, error.detail)
         raise ApiError(503, ErrorCode.DRIVE_CONNECT_FAILED) from None
     log.info("project %s created in %s", project.id, tenant.slug)
-    posthog_client = getattr(request.app.state, "posthog", None)
-    if posthog_client is not None:
-        posthog_client.capture(
-            "project_created",
-            properties={
-                "project_type": project.project_type,
-                "stage_count": len(body.stages) + len(body.custom_stages),
-                "custom_stage_count": len(body.custom_stages),
-                "recipient_count": len(body.recipients),
-                "proposal": body.proposal,
-            },
-        )
+    capture(
+        request,
+        AnalyticsEvent.PROJECT_CREATED,
+        {
+            "project_type": project.project_type,
+            "stage_count": len(body.stages) + len(body.custom_stages),
+            "custom_stage_count": len(body.custom_stages),
+            "recipient_count": len(body.recipients),
+            "proposal": body.proposal,
+        },
+    )
     project_id = project.id  # giving the cover expires the loaded rows
     # Only a project that never had a cover: not a resent creation, even one whose
     # cover was removed since (removing keeps the `_capa` folder).

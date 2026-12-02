@@ -23,7 +23,6 @@ test.beforeEach(({ page, browserName }) => {
 });
 
 import { E2E_ENV, OPERATOR, OUTBOX, PORT } from "../playwright.config";
-import { switchOn } from "./features";
 
 /** An account made the real way, with the staff command; returns its invite link. */
 /** The project page's tour is for new accounts; tests about other things mark it
@@ -813,7 +812,7 @@ test("staff upload a file into a stage, the client sees it, and staff hide it", 
     .getByRole("button", { name: /^Briefing/ })
     .click();
   const briefing = page.locator("#stage-0");
-  await briefing.getByLabel("escolha no computador").setInputFiles({
+  await briefing.getByLabel("Enviar arquivos para a etapa").setInputFiles({
     name: "Levantamento fotográfico.pdf",
     mimeType: "application/pdf",
     buffer: Buffer.from("%PDF-1.4 fotos"),
@@ -872,7 +871,7 @@ test("staff rename a file, every version with it, and the client sees the new na
   await page.getByRole("list", { name: "Etapas" }).getByRole("button", { name: /^Briefing/ }).click();
   const briefing = page.locator("#stage-0");
   for (const name of ["Estudo de massa.pdf", "Estudo de massa v2.pdf"]) {
-    await briefing.getByLabel("escolha no computador").setInputFiles({
+    await briefing.getByLabel("Enviar arquivos para a etapa").setInputFiles({
       name,
       mimeType: "application/pdf",
       buffer: Buffer.from("%PDF-1.4 massa"),
@@ -898,7 +897,6 @@ test("staff rename a file, every version with it, and the client sees the new na
 });
 
 test("a client comments on a stage and a file, and staff see it and remove one (A49)", async ({ page, browser }) => {
-  switchOn("comments");
   const client = await browser.newPage();
   await client.goto("/casa-jardim");
   await client
@@ -962,7 +960,6 @@ test("staff upload a before-and-after comparison, and the client slides between 
   browser,
 }) => {
   await signInAsNewStaff(page, "comparacao@alinea.example");
-  switchOn("before_after");
   await page.goto("/casa-jardim");
   await page
     .getByRole("navigation", { name: "Ferramentas do escritório" })
@@ -1036,7 +1033,6 @@ test("a portfolio work's before and after opens on a slider, by pointer and keyb
   browser,
 }) => {
   await signInAsNewStaff(page, "portfolio@alinea.example");
-  switchOn("before_after");
   const me = await (await page.request.get("/api/me")).json();
   const headers = { "X-CSRF-Token": me.csrf_token };
   const made = await page.request.post("/api/portfolio/entries", { headers, data: { title: "Casa Fachada" } });

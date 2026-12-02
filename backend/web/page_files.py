@@ -38,6 +38,7 @@ import re
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from pathlib import Path
 from urllib.parse import quote
 
@@ -48,19 +49,19 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.comments.models import Author, Comment
-from backend.comments.threads import Threads, office_said, still_said, threads
+from backend.comments.threads import office_said, still_said, threads
 from backend.db.engine import get_tenant_session
 from backend.documents import comparisons, versions
 from backend.documents.versions import shown_name
 from backend.identity.models import Role
 from backend.notifications.models import EventKind, ProjectEvent
-from backend.projects.enums import AccessMode, ProjectStatus
+from backend.projects.enums import ProjectStatus
 from backend.projects.models import Project, ProjectStage
 from backend.security import keys
 from backend.storage.base import StorageError, StorageItem, StorageProblem
 from backend.storage.connections import storage_for
 from backend.storage.models import StorageConnection
-from backend.tenancy.models import Feature, Locale
+from backend.tenancy.models import Locale
 from backend.tenancy.resolve import CurrentTenant, current_tenant
 from backend.transfers import measured
 from backend.web.auth import CurrentStaff, optional_staff
@@ -78,6 +79,16 @@ THUMB_SIZE = 480
 # Shown in the page itself; everything else only downloads.
 INLINE_IMAGES = frozenset({"image/jpeg", "image/png", "image/webp", "image/gif"})
 PDF = "application/pdf"
+
+
+class FileKind(StrEnum):
+    """How the page shows a file."""
+
+    IMAGE = "image"  # inline, with a thumbnail
+    PDF = "pdf"  # the browser's own viewer; Google's formats come as PDF
+    OTHER = "other"  # downloaded
+
+
 # The page's own words, for the one answer a browser shows directly: a file
 # link that fails (AGENTS.md, user-facing errors).
 _TEXTS = {
@@ -89,7 +100,7 @@ _TEXTS = {
 class FileOut(BaseModel):
     key: str
     name: str  # a document's clean name: "Planta.pdf" for `Planta v3.pdf`
-    kind: str  # "image", "pdf" or "other"
+    kind: FileKind
     size: int | None
     modified_at: datetime
     version: int | None = None  # None: a file whose name carries no version (A25)
@@ -101,7 +112,8 @@ class FileOut(BaseModel):
     # A before-and-after comparison (A46): this card is its "before" side, named
     # by the comparison's title ("Cozinha"), with the "after" side here.
     comparison: ComparisonOut | None = None
-    # Its conversation (A49), oldest first; None while comments are switched off.
+    # Its conversation (A49), oldest first; None on an older version or a
+    # comparison's "after" side, whose comments are on the card's.
     comments: list[CommentOut] | None = None
 
 
@@ -156,7 +168,7 @@ class StageFilesOut(BaseModel):
     # Staff only: the project's own folder is gone from Drive (deleted, trashed or
     # moved out of reach), so retrying won't help; the page says where to look.
     folder_missing: bool = False
-    # The stage's own conversation (A49); None while comments are switched off.
+    # The stage's own conversation (A49).
     comments: list[CommentOut] | None = None
 
 
@@ -192,25 +204,15 @@ def _showable(item: StorageItem) -> bool:
     return not item.is_native or item.exports_as_pdf
 
 
-def _kind(item: StorageItem) -> str:
+def _kind(item: StorageItem) -> FileKind:
     if item.mime_type in INLINE_IMAGES:
-        return "image"
-    if item.mime_type == PDF or item.is_native:  # Google's formats come as PDF
-        return "pdf"
-    return "other"
+        return FileKind.IMAGE
+    if item.mime_type == PDF or item.is_native:
+        return FileKind.PDF
+    return FileKind.OTHER
 
 
 NO_STORE = {"Cache-Control": "private, no-store"}
-
-
-def _listing_cache(project: Project, staff: CurrentStaff | None) -> dict[str, str]:
-    """Never in a shared cache; a short private one for a public page's list: a
-    file added in Drive reaches a returning visitor within two minutes (A10).
-    The files themselves are never kept, so one removed in Drive stops opening
-    at once (A05)."""
-    if staff is not None or project.access_mode is AccessMode.PASSWORD:
-        return NO_STORE
-    return {"Cache-Control": "private, max-age=120"}
 
 
 async def _list(storage, folder: str) -> list[StorageItem]:
@@ -298,7 +300,7 @@ def _document(
 
 
 def _is_image(item: StorageItem) -> bool:
-    return _kind(item) == "image"
+    return _kind(item) is FileKind.IMAGE
 
 
 def _entry(
@@ -381,17 +383,13 @@ async def page_files(
     slug: str,
     response: Response,
     staff: CurrentStaff | None = Depends(optional_staff),
-    tenant: CurrentTenant = Depends(current_tenant),
     db: AsyncSession = Depends(get_tenant_session),
 ) -> PageFilesOut:
     project = await _readable(db, slug, staff, request)
-    # Switched off (A40), a comparison's two images are the plain files they are.
-    compare = tenant.has(Feature.BEFORE_AFTER)
     # Comments (A49) come with the files, so a hidden file's go with it. Never kept
-    # in the browser then: a comment just posted must be there on a reload.
-    talk: Threads | None = await threads(db, project.id) if tenant.has(Feature.COMMENTS) else None
-    cache = NO_STORE if talk is not None else _listing_cache(project, staff)
-    response.headers.update({**PAGE_HEADERS, **cache})
+    # in the browser: a comment just posted must be there on a reload.
+    talk = await threads(db, project.id)
+    response.headers.update({**PAGE_HEADERS, **NO_STORE})
     storage = await _storage(request, db)
     has_connection = await db.scalar(select(StorageConnection.id)) is not None
     rows = (
@@ -427,8 +425,7 @@ async def page_files(
             has_connection = True
     for position, (stage_id, folder) in enumerate(rows, start=1):
         shown = StageFilesOut(position=position, groups=[])
-        if talk is not None:
-            shown.comments = [comment_out(c, staff) for c in talk.by_stage.get(stage_id, [])]
+        shown.comments = [comment_out(c, staff) for c in talk.by_stage.get(stage_id, [])]
         if folder is None:
             stages.append(shown)
             continue
@@ -452,15 +449,14 @@ async def page_files(
                 storage, folder, empty=staff is not None
             ):
                 documents = versions.group(files)
-                entries = comparisons.pair(documents, _is_image) if compare else documents
+                entries = comparisons.pair(documents, _is_image)
                 for entry in entries:
                     _note_visible(visible, entry, position, parent)
                 cards = []
                 for entry in entries:
                     card = _entry(request, project, entry, position, parent, now)
-                    if talk is not None:
-                        said = talk.of_items(_identities(entry))
-                        card.comments = [comment_out(c, staff) for c in said]
+                    said = talk.of_items(_identities(entry))
+                    card.comments = [comment_out(c, staff) for c in said]
                     cards.append(card)
                 shown.groups.append(GroupOut(folder=group, files=cards))
         except StorageError as error:
@@ -480,7 +476,7 @@ async def page_files(
     return PageFilesOut(
         stages=stages,
         reference=current_request_id() if unavailable else None,
-        updates=await _updates(db, project, visible, comments=talk is not None),
+        updates=await _updates(db, project, visible),
     )
 
 
@@ -488,16 +484,14 @@ UPDATES_SHOWN = 30
 UPDATES_DAYS = 180
 
 
-async def _updates(
-    db: AsyncSession, project: Project, visible: dict, comments: bool = False
-) -> list[UpdateOut]:
+async def _updates(db: AsyncSession, project: Project, visible: dict) -> list[UpdateOut]:
     """The latest changes the client can see now. A file appears only while the
     page shows it, under its current name and stage; one taken down, or in a stage
     that couldn't be read just now, is left out. A note or a stage advance points at
     where its stage is now, and is left out if the stage was removed. Like the
     panel, only a stage's latest note, the latest advance that still holds and the
     latest meeting change count, so repeated edits never crowd out older news. The
-    office's comments (A49) count once per stage or file, while comments are on."""
+    office's comments (A49) count once per stage or file."""
     since = datetime.now(UTC) - timedelta(days=UPDATES_DAYS)
     stages = (
         await db.execute(
@@ -517,15 +511,13 @@ async def _updates(
         .where(ProjectEvent.project_id == project.id, ProjectEvent.occurred_at >= since)
         .order_by(ProjectEvent.occurred_at.desc())
     )
-    said = await office_said(db, project.id) if comments else set()
+    said = await office_said(db, project.id)
     updates = []
     counted = set()  # the notes, advance and meeting already listed
     async for event in events:  # until 30 survive the filtering, however many it takes
         # `compared`: the folder of the comparison a file is in (A46), if it is in one.
         position, name, version, compared = event.stage_position, None, None, None
         commented = event.kind is EventKind.OFFICE_COMMENTED
-        if commented and not comments:
-            continue
         if commented and not still_said(said, event):
             continue  # its comment was removed since
         if event.kind is EventKind.FILE_PUBLISHED or (commented and event.item_id is not None):
@@ -788,7 +780,7 @@ def streamed(
     """A checked file's bytes, as they come from Drive; never run on the office's
     address. `part`: the byte range asked for and downloaded (206)."""
     kind = _kind(item)
-    shown_inline = inline and kind in ("image", "pdf")
+    shown_inline = inline and kind in (FileKind.IMAGE, FileKind.PDF)
     name = shown_name(item)  # Drive's, with its version: "Planta v3.pdf"
     headers = {
         **PAGE_HEADERS,
@@ -798,7 +790,7 @@ def streamed(
         # Nothing in a file may run on the office's address. A PDF keeps the
         # browser's own viewer, which a sandbox would block.
         "Content-Security-Policy": "default-src 'none'"
-        + ("" if kind == "pdf" and shown_inline else "; sandbox"),
+        + ("" if kind is FileKind.PDF and shown_inline else "; sandbox"),
     }
     if download.size is not None:
         headers["Content-Length"] = str(download.size)

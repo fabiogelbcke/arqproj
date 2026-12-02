@@ -10,6 +10,7 @@ import {
   formatAmount,
   instalments,
   parseAmount,
+  typedAmount,
   type Generator,
   type ProposalView,
 } from "./proposals";
@@ -66,6 +67,13 @@ describe("amounts as typed", () => {
     },
   );
 
+  it("takes no more than the largest amount a proposal holds (R$ 99.999.999,99)", () => {
+    expect(typedAmount("9999999999", "pt-BR")).toBe("99.999.999,99");
+    expect(typedAmount("99999999999", "pt-BR")).toBe("99.999.999,99"); // the extra digit isn't taken
+    expect(parseAmount("99.999.999,99", "pt-BR")).toBe(9_999_999_999);
+    expect(parseAmount("100.000.000,00", "pt-BR")).toBeNull();
+  });
+
   it("shows centavos as the field writes them", () => {
     expect(formatAmount(2_900_000, "pt-BR")).toBe("29.000,00");
     expect(formatAmount(2_900_000, "en")).toBe("29,000.00");
@@ -85,6 +93,7 @@ const PROPOSAL: ProposalView = {
   version: 2,
   date_line: "Joinville, 28 de outubro de 2026",
   client_name: "Helena Duarte",
+  work_line: "",
   intro: "Conforme solicitação, segue nossa proposta.",
   services: [{ title: "Briefing", description: "Conversas sobre o programa." }],
   fee: "R$ 29.000,00",
@@ -114,7 +123,6 @@ const PAGE: Page = {
   cover_url: null,
   completed: false,
   archived: false,
-  current_position: null,
   last_update: "2026-10-15T23:30:00Z",
   details: [],
   stages: [],
@@ -122,6 +130,7 @@ const PAGE: Page = {
   in_proposal: true,
   proposal: PROPOSAL,
   proposal_url: PROPOSAL.pdf_url,
+  whatsapp: false,
   team: [],
 };
 
@@ -198,6 +207,13 @@ describe("a project's page while it is a proposal", () => {
     ).toBeNull();
   });
 
+  it("names the work's location and area under the date, when given (2 Dec 2026)", async () => {
+    client({ ...PAGE, proposal: { ...PROPOSAL, work_line: "Local: Joinville · Área: 380 m²" } });
+    expect(
+      await screen.findByText("Local: Joinville · Área: 380 m²"),
+    ).toBeInTheDocument();
+  });
+
   it("offers WhatsApp for the office's WhatsApp number", async () => {
     client({ ...PAGE, proposal: { ...PROPOSAL, whatsapp: "(47) 99123-4567" } });
     expect(
@@ -218,7 +234,6 @@ describe("a project's page while it is a proposal", () => {
   it("lets staff change the proposal or mark it accepted, after asking", async () => {
     const staffPage = {
       ...PAGE,
-      features: ["proposals" as const],
       staff: {
         project_id: "p-1",
         status: "proposal" as const,
@@ -264,7 +279,6 @@ describe("a project's page while it is a proposal", () => {
   it("lets staff mark the proposal declined, after asking", async () => {
     const staffPage = {
       ...PAGE,
-      features: ["proposals" as const],
       staff: {
         project_id: "p-1",
         status: "proposal" as const,
@@ -295,32 +309,6 @@ describe("a project's page while it is a proposal", () => {
       row_version: 7,
     });
   });
-
-  it("offers staff neither when proposals are switched off, though the page still shows it (A40)", async () => {
-    const staffPage = {
-      ...PAGE,
-      features: [],
-      staff: {
-        project_id: "p-1",
-        status: "proposal" as const,
-        row_version: 7,
-        recipients: [],
-      },
-    };
-    client(staffPage, { "GET /api/me": () => ({ body: ME }) });
-    const bar = await screen.findByRole("navigation", {
-      name: "Ferramentas do escritório",
-    });
-    expect(
-      within(bar).queryByRole("link", { name: "Editar proposta" }),
-    ).toBeNull();
-    expect(
-      within(bar).queryByRole("button", { name: "Proposta aceita" }),
-    ).toBeNull();
-    expect(
-      screen.getAllByRole("link", { name: /Baixar proposta em PDF/ }).length,
-    ).toBeGreaterThan(0);
-  });
 });
 
 describe("an accepted proposal", () => {
@@ -346,7 +334,7 @@ describe("an accepted proposal", () => {
       row_version: 7,
       recipients: [],
     };
-    client({ ...PAGE, features: ["proposals" as const], in_proposal: false, proposal: null, staff });
+    client({ ...PAGE, in_proposal: false, proposal: null, staff });
     const bar = await screen.findByRole("navigation", {
       name: "Ferramentas do escritório",
     });
@@ -362,6 +350,7 @@ const GENERATOR: Generator = {
   row_version: 3,
   start: {
     client_name: "Helena Duarte",
+    location: "",
     city: "Joinville",
     date: "2026-10-28",
     intro: "Abertura padrão.",
@@ -584,6 +573,62 @@ describe("the proposal generator", () => {
       { amount: 1_450_000, when: "30 dias após" },
     ]);
     expect((body.services as unknown[]).length).toBe(2);
+  });
+
+  it("starts from the project's location and area, sends them, and refuses an area that isn't one", async () => {
+    const sent = generator({
+      "GET /api/projects/p-1/proposal": () => ({
+        body: {
+          ...GENERATOR,
+          start: { ...GENERATOR.start, location: "Joinville", area: 1250.5, fee: 100_000 },
+        },
+      }),
+      "POST /api/projects/p-1/proposals": () => ({
+        status: 201,
+        body: { version: 1, created_at: "2026-12-02T12:00:00Z", created_by: "Ana" },
+      }),
+    });
+    const area = await screen.findByLabelText("Área (opcional)");
+    expect(area).toHaveValue("1.250,5");
+    expect(screen.getByLabelText("Local da obra (opcional)")).toHaveValue("Joinville");
+
+    await userEvent.clear(area);
+    await userEvent.type(area, "muitos");
+    const save = screen.getByRole("button", { name: "Salvar proposta" });
+    await userEvent.click(save);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Escreva a área só com números, como 120 ou 85,5.",
+    );
+    expect(sent.some((r) => r.path.endsWith("/proposals"))).toBe(false);
+
+    await userEvent.clear(area);
+    await userEvent.type(area, "212,5");
+    await userEvent.click(save);
+    await waitFor(() =>
+      expect(sent.some((r) => r.path.endsWith("/proposals"))).toBe(true),
+    );
+    const body = sent.find((r) => r.path.endsWith("/proposals"))!
+      .body as Record<string, unknown>;
+    expect([body.location, body.area]).toEqual(["Joinville", 212.5]);
+  });
+
+  it("leaves the area out when it is left empty", async () => {
+    const sent = generator({
+      "GET /api/projects/p-1/proposal": () => ({
+        body: { ...GENERATOR, start: { ...GENERATOR.start, fee: 100_000 } },
+      }),
+      "POST /api/projects/p-1/proposals": () => ({
+        status: 201,
+        body: { version: 1, created_at: "2026-12-02T12:00:00Z", created_by: "Ana" },
+      }),
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Salvar proposta" }));
+    await waitFor(() =>
+      expect(sent.some((r) => r.path.endsWith("/proposals"))).toBe(true),
+    );
+    const body = sent.find((r) => r.path.endsWith("/proposals"))!
+      .body as Record<string, unknown>;
+    expect([body.location, body.area]).toEqual(["", null]);
   });
 
   it("warns when the instalments don't add up to the fee", async () => {
@@ -1033,6 +1078,54 @@ describe("the proposal generator", () => {
       screen.getByRole("button", { name: "Salvar proposta" }),
     );
     await waitFor(() => expect(assign).toHaveBeenCalledWith("/casa-jardim"));
+  });
+
+  it("stops at the largest fee the server takes, so saving never fails over it", async () => {
+    generator();
+    const fee = await screen.findByLabelText(/Valor total/);
+    await userEvent.type(fee, "123456789012");
+    expect(fee).toHaveValue("12.345.678,90");
+  });
+
+  it("names a services-not-included line too long, or too many lines, before saving", async () => {
+    const sent = generator(SAVED);
+    await userEvent.type(await screen.findByLabelText(/Valor total/), "29.000,00");
+    const field = screen.getByLabelText("Serviços não incluídos");
+    await userEvent.click(field);
+    await userEvent.paste(`Mobiliário\n${"x".repeat(81)}`);
+    await userEvent.click(screen.getByRole("button", { name: "Salvar proposta" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Serviços não incluídos: a linha 2 passa de 80 caracteres.",
+    );
+    expect(field).toHaveAttribute("aria-invalid", "true"); // the field says so as it is typed
+    expect(sent.some((r) => r.path.endsWith("/proposals"))).toBe(false);
+
+    await userEvent.clear(field);
+    await userEvent.paste(Array.from({ length: 21 }, (_, i) => `Item ${i + 1}`).join("\n"));
+    await userEvent.click(screen.getByRole("button", { name: "Salvar proposta" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Serviços não incluídos: no máximo 20 linhas.",
+    );
+    expect(sent.some((r) => r.path.endsWith("/proposals"))).toBe(false);
+
+    await userEvent.type(field, "{Backspace}{Backspace}{Backspace}{Backspace}{Backspace}{Backspace}{Backspace}{Backspace}");
+    await userEvent.click(screen.getByRole("button", { name: "Salvar proposta" }));
+    await waitFor(() => expect(sent.some((r) => r.path.endsWith("/proposals"))).toBe(true));
+    const body = sent.find((r) => r.path.endsWith("/proposals"))!.body as { not_included: string[] };
+    expect(body.not_included).toHaveLength(20);
+  });
+
+  it("previews without a line the server would refuse, instead of keeping an old preview", async () => {
+    const sent = generator();
+    const field = await screen.findByLabelText("Serviços não incluídos");
+    await userEvent.click(field);
+    await userEvent.paste(`Mobiliário\n${"x".repeat(81)}`);
+    const previewed = () =>
+      sent
+        .filter((r) => r.path.endsWith("/preview-page"))
+        .map((r) => (r.body as { not_included: string[] }).not_included);
+    await waitFor(() => expect(previewed()).toContainEqual(["Mobiliário"]));
+    expect(previewed().every((lines) => lines.every((line) => line.length <= 80))).toBe(true);
   });
 
   it("types amounts as currency, the digits as centavos", async () => {

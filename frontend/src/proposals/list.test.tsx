@@ -7,8 +7,6 @@ import type { ProposalRow } from "./proposals";
 
 afterEach(() => vi.unstubAllGlobals());
 
-const WITH_PROPOSALS = { ...ME, features: ["proposals"] };
-
 function row(changes: Partial<ProposalRow>): ProposalRow {
   return {
     project_id: "p-1",
@@ -21,6 +19,7 @@ function row(changes: Partial<ProposalRow>): ProposalRow {
     fee: 2_900_000,
     created_at: "2026-10-27T12:00:00Z",
     row_version: 4,
+    archived: false,
     ...changes,
   };
 }
@@ -35,7 +34,7 @@ const ROWS = [
 function api(extra = {}) {
   return fakeApi({
     "GET /api/tenant": () => ({ body: TENANT }),
-    "GET /api/me": () => ({ body: WITH_PROPOSALS }),
+    "GET /api/me": () => ({ body: ME }),
     "GET /api/proposals": () => ({ body: ROWS }),
     "GET /api/onboarding": () => ({ body: { storage_connected: true, office_details: true, has_project: true } }),
     ...extra,
@@ -43,18 +42,11 @@ function api(extra = {}) {
 }
 
 describe("the Propostas tab (A42)", () => {
-  it("is a tab beside Projetos only where proposals are switched on", async () => {
+  it("is a tab beside Projetos", async () => {
     api({ "GET /api/projects": () => ({ body: [] }) });
     renderAt("/");
     const nav = await screen.findByRole("navigation", { name: "Painel" });
     expect(await within(nav).findByRole("link", { name: "Propostas" })).toHaveAttribute("href", "/propostas");
-  });
-
-  it("isn't there, nor its address, where proposals are off", async () => {
-    api({ "GET /api/me": () => ({ body: ME }), "GET /api/projects": () => ({ body: [] }) });
-    renderAt("/propostas");
-    expect(await screen.findByRole("heading", { name: "Página não encontrada" })).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Propostas" })).toBeNull();
   });
 
   it("lists open, accepted and declined proposals, each opening where it should", async () => {
@@ -123,5 +115,71 @@ describe("the Propostas tab (A42)", () => {
     await userEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Reabrir proposta" }));
     await waitFor(() => expect(sent.some((r) => r.path === "/api/projects/p-4")).toBe(true));
     expect(sent.find((r) => r.path === "/api/projects/p-4")!.body).toEqual({ status: "proposal", row_version: 4 });
+  });
+
+  it("archives any proposal from its menu, with a way to undo it", async () => {
+    const sent = api({
+      "PUT /api/projects/p-1/proposal-archived": () => ({ status: 204 }),
+      "PUT /api/projects/p-3/proposal-archived": () => ({ status: 204 }),
+    });
+    renderAt("/propostas");
+    await userEvent.click(await screen.findByRole("button", { name: "Ações de Casa do Lago" }));
+    await userEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Arquivar" }));
+    await waitFor(() => expect(sent.some((r) => r.path === "/api/projects/p-1/proposal-archived")).toBe(true));
+    expect(sent.find((r) => r.path === "/api/projects/p-1/proposal-archived")!.body).toEqual({ archived: true });
+    // Open (or declined): the client's link goes offline, and the toast says so.
+    expect(
+      await screen.findByText("“Casa do Lago” arquivada. O link do cliente fica fora do ar até você desarquivar."),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Desfazer" }));
+    await waitFor(() =>
+      expect(sent.filter((r) => r.path === "/api/projects/p-1/proposal-archived").map((r) => r.body)).toEqual([
+        { archived: true },
+        { archived: false },
+      ]),
+    );
+    // An accepted one too: its row only, the project's page stays.
+    await userEvent.click(screen.getByRole("button", { name: "Ações de Casa Jardim" }));
+    await userEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Arquivar" }));
+    expect(await screen.findByText("“Casa Jardim” arquivada.")).toBeInTheDocument();
+  });
+
+  it("keeps archived ones under a closed Arquivadas, each saying how it ended, to unarchive", async () => {
+    const archivedRows = [
+      ...ROWS.slice(0, 3),
+      row({ project_id: "p-4", name: "Casa Velha", slug: "casa-velha", state: "declined", archived: true }),
+      row({ project_id: "p-5", name: "Casa Antiga", slug: "casa-antiga", state: "accepted", archived: true }),
+    ];
+    const sent = api({
+      "GET /api/proposals": () => ({ body: archivedRows }),
+      "PUT /api/projects/p-4/proposal-archived": () => ({ status: 204 }),
+    });
+    renderAt("/propostas");
+    await screen.findByRole("region", { name: /Ativas/ });
+    expect(screen.queryByRole("region", { name: /Recusadas/ })).toBeNull(); // its only one is archived
+    expect(screen.queryByText("Casa Velha")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Arquivadas (2)" }));
+    const archived = screen.getByRole("region", { name: "Arquivadas (2)" });
+    expect(within(archived).getByRole("link", { name: /Casa Velha/ })).toHaveTextContent("Recusada");
+    expect(within(archived).getByRole("link", { name: /Casa Antiga/ })).toHaveTextContent("Aceita");
+    await userEvent.click(within(archived).getByRole("button", { name: "Ações de Casa Velha" }));
+    const menu = within(await screen.findByRole("menu"));
+    expect(menu.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Desarquivar"]);
+    await userEvent.click(menu.getByRole("menuitem", { name: "Desarquivar" }));
+    await waitFor(() =>
+      expect(sent.find((r) => r.path === "/api/projects/p-4/proposal-archived")?.body).toEqual({ archived: false }),
+    );
+  });
+
+  it("opens Arquivadas while a search finds some there", async () => {
+    api({
+      "GET /api/proposals": () => ({
+        body: [row({}), row({ project_id: "p-4", name: "Casa Velha", slug: "casa-velha", archived: true })],
+      }),
+    });
+    renderAt("/propostas");
+    await userEvent.type(await screen.findByRole("searchbox", { name: "Buscar propostas" }), "velha");
+    expect(screen.getByRole("button", { name: "Arquivadas (1)" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("link", { name: /Casa Velha/ })).toBeInTheDocument();
   });
 });

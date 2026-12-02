@@ -46,6 +46,7 @@ from functools import cache
 from io import BytesIO
 from pathlib import Path
 from typing import Annotated
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Form, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
@@ -54,7 +55,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, nulls_last, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.analytics import capture
+from backend.analytics import AnalyticsEvent, capture
 from backend.db.engine import get_tenant_session
 from backend.documents.comparisons import LABEL_MAX as COMPARISON_LABEL_MAX
 from backend.identity.models import User
@@ -218,7 +219,9 @@ class PortfolioIn(BaseModel):
     format: PortfolioFormat | None = None
     intro: str | None = Field(default=None, max_length=INTRO_MAX)
     # Every profile, replacing those kept: "@name" or an address on the network.
-    links: dict[SocialNetwork, str] | None = None
+    links: dict[SocialNetwork, Annotated[str, Field(max_length=500)]] | None = Field(
+        default=None, max_length=len(SocialNetwork)
+    )
 
 
 class SectionIn(BaseModel):
@@ -388,7 +391,6 @@ def _label(labels: dict[str, str], locale: Locale) -> str:
 
 async def _out(db: AsyncSession, tenant: CurrentTenant) -> PortfolioOut:
     locale = tenant.locale
-    compare = tenant.has(Feature.BEFORE_AFTER)  # switched off (A40): no comparisons shown
     found = await db.scalar(select(Portfolio))
     works = await entries_with_photos(db)
     videos = await videos_by_entry(db)
@@ -437,34 +439,29 @@ async def _out(db: AsyncSession, tenant: CurrentTenant) -> PortfolioOut:
                 ],
                 project_id=entry.project_id,
                 project_name=names.get(entry.project_id),
-                photos=[_photo_out(photo, compare) for photo in photos],
+                photos=[_photo_out(photo) for photo in photos],
             )
             for entry, photos in works
         ],
     )
 
 
-def _photo_out(photo: PortfolioPhoto, compare: bool) -> PhotoOut:
+def _photo_out(photo: PortfolioPhoto) -> PhotoOut:
     comparison = (
         PhotoComparisonOut(
             after=photo.compare_photo_id,
             before_label=photo.before_label,
             after_label=photo.after_label,
         )
-        if compare and photo.compare_photo_id
+        if photo.compare_photo_id
         else None
     )
     return PhotoOut(id=photo.id, url=photo_url(photo), comparison=comparison)
 
 
-def compared(
-    photos: list[PortfolioPhoto], compare: bool = True
-) -> tuple[list[PortfolioPhoto], dict]:
+def compared(photos: list[PortfolioPhoto]) -> tuple[list[PortfolioPhoto], dict]:
     """A work's photos as its page shows them (A46): each "after" photo left out,
-    shown with its "before" one; with each "before" photo's id, its "after".
-    Switched off (A40, `compare` false), every photo shows on its own."""
-    if not compare:
-        return photos, {}
+    shown with its "before" one; with each "before" photo's id, its "after"."""
     by_id = {photo.id: photo for photo in photos}
     pairs = {
         photo.id: by_id[photo.compare_photo_id]
@@ -568,7 +565,7 @@ def _profiles(given: dict[SocialNetwork, str]) -> dict[str, str]:
 
 
 async def _project_facts(
-    db: AsyncSession, project: Project, members: bool
+    db: AsyncSession, project: Project, members: bool, zone: ZoneInfo
 ) -> tuple[dict, list[PortfolioDetail]]:
     """What a work drawn from `project` starts with, besides its name and type:
     its year (of completion for a project completed, else of expected delivery)
@@ -589,7 +586,7 @@ async def _project_facts(
         finished = await db.scalar(
             select(func.max(ProjectStage.completed_at)).where(ProjectStage.project_id == project.id)
         )
-        year = finished.year if finished else None
+        year = finished.astimezone(zone).year if finished else None  # the office's year
     else:
         delivery = details.get(DetailKey.EXPECTED_DELIVERY)
         year = delivery.value_date.year if delivery and delivery.value_date else None
@@ -729,10 +726,15 @@ async def change_portfolio(
         found.links = _profiles(body.links)
     if body.format is not None and body.format is not found.format:
         found.format = body.format
-        capture(request, "portfolio_format_changed", {"format": body.format.value})
+        capture(request, AnalyticsEvent.PORTFOLIO_FORMAT_CHANGED, {"format": body.format.value})
     if body.published is not None and body.published != found.published:
         found.published = body.published
-        capture(request, "portfolio_published" if body.published else "portfolio_unpublished")
+        capture(
+            request,
+            AnalyticsEvent.PORTFOLIO_PUBLISHED
+            if body.published
+            else AnalyticsEvent.PORTFOLIO_UNPUBLISHED,
+        )
     await db.commit()
     return await _out(db, tenant)
 
@@ -757,7 +759,9 @@ async def add_entry(
             raise ApiError(404, ErrorCode.PROJECT_NOT_FOUND)
         if section_id is None and project.project_type:
             section_id = (await _section_for_type(db, project.project_type)).id
-        facts, sheet = await _project_facts(db, project, tenant.has(Feature.PROJECT_MEMBERS))
+        facts, sheet = await _project_facts(
+            db, project, tenant.has(Feature.PROJECT_MEMBERS), ZoneInfo(tenant.timezone)
+        )
         facts["year"] = body.year or facts["year"]
     if await db.scalar(select(func.count()).select_from(PortfolioEntry)) >= ENTRIES_MAX:
         raise ApiError(409, ErrorCode.PORTFOLIO_FULL)
@@ -778,7 +782,9 @@ async def add_entry(
         detail.entry_id = entry.id
         db.add(detail)
     await db.commit()
-    capture(request, "portfolio_entry_added", {"from_project": body.project_id is not None})
+    capture(
+        request, AnalyticsEvent.PORTFOLIO_ENTRY_ADDED, {"from_project": body.project_id is not None}
+    )
     return await _out(db, tenant)
 
 
@@ -846,7 +852,7 @@ async def remove_entry(
     await db.delete(entry)  # its photos and videos go with it
     await db.commit()
     await _trash(request, db, files)
-    capture(request, "portfolio_entry_removed")
+    capture(request, AnalyticsEvent.PORTFOLIO_ENTRY_REMOVED)
     return await _out(db, tenant)
 
 
@@ -891,7 +897,7 @@ async def add_section(
     else:
         raise ApiError(422, ErrorCode.INVALID_REQUEST)
     await db.commit()
-    capture(request, "portfolio_section_added", {"own": body.project_type is None})
+    capture(request, AnalyticsEvent.PORTFOLIO_SECTION_ADDED, {"own": body.project_type is None})
     return await _out(db, tenant)
 
 
@@ -931,7 +937,7 @@ async def remove_section(
         raise ApiError(409, ErrorCode.PORTFOLIO_SECTION_NOT_EMPTY)
     await db.delete(section)
     await db.commit()
-    capture(request, "portfolio_section_removed")
+    capture(request, AnalyticsEvent.PORTFOLIO_SECTION_REMOVED)
     return await _out(db, tenant)
 
 
@@ -1025,7 +1031,7 @@ async def merge_entries(
     for other_id in wanted:
         await db.delete(others[other_id])  # what words it still has go with it; the images moved
     await db.commit()
-    capture(request, "portfolio_entries_merged", {"count": len(wanted)})
+    capture(request, AnalyticsEvent.PORTFOLIO_ENTRIES_MERGED, {"count": len(wanted)})
     return await _out(db, tenant)
 
 
@@ -1079,7 +1085,7 @@ async def split_entry(
         photo.entry_id = piece.id
         photo.position = 1
     await db.commit()
-    capture(request, "portfolio_entry_split", {"count": len(leaving)})
+    capture(request, AnalyticsEvent.PORTFOLIO_ENTRY_SPLIT, {"count": len(leaving)})
     return await _out(db, tenant)
 
 
@@ -1187,7 +1193,7 @@ async def add_loose_photo(
     await db.flush()
     await _add_photo(request, db, tenant, found, entry, content, kind)
     await db.commit()
-    capture(request, "portfolio_photo_added", {"loose": True})
+    capture(request, AnalyticsEvent.PORTFOLIO_PHOTO_ADDED, {"loose": True})
     return await _out(db, tenant)
 
 
@@ -1208,7 +1214,7 @@ async def add_photo(
     entry = await _entry(db, entry_id)
     await _add_photo(request, db, tenant, found, entry, content, kind)
     await db.commit()
-    capture(request, "portfolio_photo_added", {"loose": False})
+    capture(request, AnalyticsEvent.PORTFOLIO_PHOTO_ADDED, {"loose": False})
     return await _out(db, tenant)
 
 
@@ -1255,8 +1261,6 @@ async def compare_photo(
     """ "Antes e depois": this photo, the "before", with another of the work's
     photos, the "after", on one slider (A46). Each photo is in one comparison at
     most, as one side; asking again with another photo or labels changes it."""
-    if not tenant.has(Feature.BEFORE_AFTER):
-        raise ApiError(409, ErrorCode.FEATURE_OFF)
     await _portfolio(db)  # locked: two staff pairing the same photos wait in turn
     photo = await db.scalar(select(PortfolioPhoto).where(PortfolioPhoto.id == photo_id))
     if photo is None:
@@ -1278,7 +1282,12 @@ async def compare_photo(
     photo.before_label = _label_text(body.before_label) if body.after else None
     photo.after_label = _label_text(body.after_label) if body.after else None
     await db.commit()
-    capture(request, "portfolio_comparison_set" if body.after else "portfolio_comparison_removed")
+    capture(
+        request,
+        AnalyticsEvent.PORTFOLIO_COMPARISON_SET
+        if body.after
+        else AnalyticsEvent.PORTFOLIO_COMPARISON_REMOVED,
+    )
     return await _out(db, tenant)
 
 
@@ -1342,7 +1351,7 @@ async def video_upload_failed(
         body.status,
         body.detail,
     )
-    capture(request, "portfolio_video_upload_failed", {"bytes": body.size})
+    capture(request, AnalyticsEvent.PORTFOLIO_VIDEO_UPLOAD_FAILED, {"bytes": body.size})
     raise ApiError(502, ErrorCode.UPLOAD_FAILED)
 
 
@@ -1418,7 +1427,6 @@ async def add_video(
         raise ApiError(422, ErrorCode.INVALID_REQUEST)  # the painel sends back what it was given
     found = await _portfolio(db)  # locked: positions are counted one at a time
     entry = await _entry(db, entry_id)
-    position = await _room_for_video(db, entry)
     connection = await db.scalar(select(StorageConnection))
     folder = FOLDER if connection and connection.kind is StorageKind.FOLDER else found.folder_id
     if connection is None or folder is None:
@@ -1444,6 +1452,10 @@ async def add_video(
         kind = None
     if kind is None or not sent.size or sent.size > VIDEO_MAX_BYTES:
         raise ApiError(415, ErrorCode.PORTFOLIO_VIDEO_REFUSED)
+    if await db.scalar(select(PortfolioVideo.id).where(PortfolioVideo.file_id == sent.id)):
+        # Sent twice (a double click, a retry after a lost answer): it is in already.
+        return await _out(db, tenant)
+    position = await _room_for_video(db, entry)
     video = PortfolioVideo(
         entry_id=entry.id,
         position=position,
@@ -1464,7 +1476,7 @@ async def add_video(
     )
     db.add(video)
     await db.commit()
-    capture(request, "portfolio_video_added", {"bytes": sent.size})
+    capture(request, AnalyticsEvent.PORTFOLIO_VIDEO_ADDED, {"bytes": sent.size})
     return await _out(db, tenant)
 
 

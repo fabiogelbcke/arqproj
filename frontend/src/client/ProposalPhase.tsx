@@ -19,8 +19,7 @@ function StaffBar({ page, ready, onChanged }: { page: Page; ready: boolean; onCh
   const staff = page.staff!;
   const [asking, setAsking] = useState<"accept" | "decline" | null>(null);
   const [busy, setBusy] = useState(false);
-  // Changing or accepting it needs proposals switched on (A40); the page still shows it.
-  const open = staff.status === "proposal" && page.features.includes("proposals");
+  const open = staff.status === "proposal";
   const answer = async (accepted: boolean) => {
     setBusy(true);
     const path = { params: { path: { project_id: staff.project_id } } };
@@ -149,6 +148,7 @@ function Presentation({ proposal, office }: { proposal: Proposal; office: string
       <div className="proposal-opening">
         <div className="proposal-opening__text">
           <p className="proposal-date">{proposal.date_line}</p>
+          {proposal.work_line && <p className="proposal-date proposal-work">{proposal.work_line}</p>}
           <div className="proposal-intro">
             <p className="proposal-to">{t("proposal.pdf.greeting")}</p>
             <Paragraphs text={proposal.intro} />
