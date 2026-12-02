@@ -152,6 +152,8 @@ WHILE_ARCHIVED = {
     "included, is invalid_status_change",
     "POST /api/projects/{project_id}/accept-proposal": "a proposal only; a declined (archived) "
     "one is invalid_status_change until reopened (A42)",
+    "PUT /api/projects/{project_id}/proposal-archived": "puts a declined (archived) proposal "
+    "away under Arquivadas, or back: its listing only, not the project (2 Dec 2026)",
     "POST /api/projects/{project_id}/proposal/preview": "saves nothing: what is on screen",
     "POST /api/projects/{project_id}/proposal/preview-page": "saves nothing: what is on screen",
     "POST /api/projects/{project_id}/stages/{position}/uploads/failed": "changes nothing: "
