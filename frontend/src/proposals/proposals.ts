@@ -36,6 +36,21 @@ export function useDeclineProposal() {
   });
 }
 
+/** "Arquivar" / "Desarquivar" (2 Dec 2026): apart from the proposal's outcome. */
+export function useArchiveProposal() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ row, archived }: { row: ProposalRow; archived: boolean }) =>
+      call(
+        api.PUT("/api/projects/{project_id}/proposal-archived", {
+          params: { path: { project_id: row.project_id } },
+          body: { archived },
+        }),
+      ),
+    onSuccess: () => void client.invalidateQueries({ queryKey: PROPOSALS }),
+  });
+}
+
 export function useGenerator(projectId: string) {
   return useQuery({
     queryKey: proposalKey(projectId),

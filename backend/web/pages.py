@@ -72,16 +72,25 @@ from backend.web.errors import ApiError, ErrorCode, documented
 from backend.web.painel import CONTENT_SECURITY_POLICY, SHELL_CACHE
 from backend.web.project_settings import serve_cover
 from backend.web.projects import RecipientOut
-from backend.web.proposals import ProposalOut, in_proposal, latest, pdf_response, proposal_out
+from backend.web.proposals import (
+    ARCHIVED_OFFLINE,
+    ProposalOut,
+    in_proposal,
+    latest,
+    pdf_response,
+    proposal_out,
+)
 
 log = logging.getLogger(__name__)
 router = APIRouter()
 
 # Published: a proposal (A42), live or completed, or archived after being published.
-# A draft that was archived without ever being published stays unpublished.
-PUBLISHED = Project.status.in_(
-    (ProjectStatus.PROPOSAL, ProjectStatus.ACTIVE, ProjectStatus.COMPLETED)
-) | ((Project.status == ProjectStatus.ARCHIVED) & (Project.archived_from != ProjectStatus.DRAFT))
+# A draft that was archived without ever being published stays unpublished, and
+# so does a proposal not accepted that staff archived in the Propostas tab.
+PUBLISHED = (
+    Project.status.in_((ProjectStatus.PROPOSAL, ProjectStatus.ACTIVE, ProjectStatus.COMPLETED))
+    | ((Project.status == ProjectStatus.ARCHIVED) & (Project.archived_from != ProjectStatus.DRAFT))
+) & ~ARCHIVED_OFFLINE
 BANNER_SIZE = 2000  # pixels on the long side: the page's full-width cover
 PREVIEW_SIZE = 1200  # link previews: WhatsApp skips large images
 PAGE_HEADERS = {"X-Robots-Tag": "noindex"}

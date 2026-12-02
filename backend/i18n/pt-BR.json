@@ -1484,7 +1484,16 @@
       "resultCount_other": "{{count}} propostas encontradas",
       "noResults": "Nenhuma proposta encontrada para “{{query}}”.",
       "totalOpen": "{{amount}} em aberto",
-      "totalAccepted": "{{amount}} aceitos"
+      "totalAccepted": "{{amount}} aceitos",
+      "archive": "Arquivar",
+      "unarchive": "Desarquivar",
+      "archivedGroup": "Arquivadas ({{count}})",
+      "archivedDone": "“{{name}}” arquivada. O link do cliente fica fora do ar até você desarquivar.",
+      "archivedAcceptedDone": "“{{name}}” arquivada.",
+      "unarchivedDone": "“{{name}}” desarquivada.",
+      "stateOpen": "Em aberto",
+      "stateAccepted": "Aceita",
+      "stateDeclined": "Recusada"
     },
     "pdf": {
       "greeting": "Prezado(a) Senhor(a),",

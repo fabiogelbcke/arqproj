@@ -1484,7 +1484,16 @@
       "resultCount_other": "{{count}} proposals found",
       "noResults": "No proposals found for “{{query}}”.",
       "totalOpen": "{{amount}} open",
-      "totalAccepted": "{{amount}} accepted"
+      "totalAccepted": "{{amount}} accepted",
+      "archive": "Archive",
+      "unarchive": "Unarchive",
+      "archivedGroup": "Archived ({{count}})",
+      "archivedDone": "“{{name}}” archived. The client's link is offline until you unarchive it.",
+      "archivedAcceptedDone": "“{{name}}” archived.",
+      "unarchivedDone": "“{{name}}” unarchived.",
+      "stateOpen": "Open",
+      "stateAccepted": "Accepted",
+      "stateDeclined": "Declined"
     },
     "pdf": {
       "greeting": "Dear Sir or Madam,",

@@ -93,6 +93,18 @@ def in_proposal(project: Project) -> bool:
     )
 
 
+# A proposal not accepted (open or declined) that staff archived: its page is
+# offline for clients, as if it never existed, until it is unarchived (2 Dec 2026).
+# Accepted ones keep their page: it is the project's now.
+ARCHIVED_OFFLINE = Project.proposal_archived_at.is_not(None) & (
+    (Project.status == ProjectStatus.PROPOSAL)
+    | (
+        (Project.status == ProjectStatus.ARCHIVED)
+        & (Project.archived_from == ProjectStatus.PROPOSAL)
+    )
+)
+
+
 async def latest(db: AsyncSession, project_id: uuid.UUID) -> Proposal | None:
     return await db.scalar(
         select(Proposal)
@@ -348,6 +360,23 @@ class ProposalRow(BaseModel):
     fee: int | None  # centavos
     created_at: datetime
     row_version: int  # for "Recusada" and undoing it, as any project change
+    # Put away under "Arquivadas", whatever its state (2 Dec 2026).
+    archived: bool
+
+
+# The Propostas tab's: open, declined (archived while a proposal), and accepted
+# (active or completed, with a proposal saved).
+LISTED = (
+    (Project.status == ProjectStatus.PROPOSAL)
+    | (
+        (Project.status == ProjectStatus.ARCHIVED)
+        & (Project.archived_from == ProjectStatus.PROPOSAL)
+    )
+    | (
+        Project.status.in_([ProjectStatus.ACTIVE, ProjectStatus.COMPLETED])
+        & exists().where(Proposal.project_id == Project.id)
+    )
+)
 
 
 @router.get("/proposals", responses=documented(401))
@@ -357,20 +386,11 @@ async def proposal_list(
 ) -> list[ProposalRow]:
     """Every proposal: open ones, those accepted (projects now) and those declined;
     the most recently changed first."""
-    has_one = exists().where(Proposal.project_id == Project.id)
     rows = (
         await db.execute(
             select(Project, ProjectSlug.slug)
             .join(ProjectSlug, (ProjectSlug.project_id == Project.id) & ProjectSlug.is_current)
-            .where(
-                Project.deleted_at.is_(None),
-                (Project.status == ProjectStatus.PROPOSAL)
-                | (
-                    (Project.status == ProjectStatus.ARCHIVED)
-                    & (Project.archived_from == ProjectStatus.PROPOSAL)
-                )
-                | (Project.status.in_([ProjectStatus.ACTIVE, ProjectStatus.COMPLETED]) & has_one),
-            )
+            .where(Project.deleted_at.is_(None), LISTED)
         )
     ).all()
     newest = {
@@ -405,6 +425,7 @@ async def proposal_list(
                 fee=found.content.get("fee") if found else None,
                 created_at=project.created_at,
                 row_version=project.row_version,
+                archived=project.proposal_archived_at is not None,
             )
         )
     return sorted(listed, key=lambda row: row.saved_at or row.created_at, reverse=True)
@@ -627,6 +648,32 @@ class AcceptIn(BaseModel):
     row_version: int
 
 
+class ArchiveIn(BaseModel):
+    archived: bool
+
+
+@router.put(
+    "/projects/{project_id}/proposal-archived", status_code=204, responses=documented(401, 404)
+)
+async def archive(
+    project_id: uuid.UUID,
+    body: ArchiveIn,
+    _staff: CurrentStaff = Depends(require_csrf),
+    db: AsyncSession = Depends(get_tenant_session),
+) -> None:
+    """ "Arquivar" and "Desarquivar" in the Propostas tab: the proposal goes under
+    "Arquivadas", or back to its group. Its outcome stays as it was; one not
+    accepted is offline for clients meanwhile. Doing it twice changes nothing."""
+    changed = await db.execute(
+        update(Project)
+        .where(Project.id == project_id, Project.deleted_at.is_(None), LISTED)
+        .values(proposal_archived_at=func.now() if body.archived else None)
+    )
+    if changed.rowcount != 1:
+        raise ApiError(404, ErrorCode.PROJECT_NOT_FOUND)
+    await db.commit()
+
+
 @router.post("/projects/{project_id}/accept-proposal", responses=documented(401, 404, 409, 422))
 async def accept(
     project_id: uuid.UUID,
@@ -649,7 +696,12 @@ async def accept(
                 Project.status == ProjectStatus.PROPOSAL,
                 Project.row_version == body.row_version,
             )
-            .values(status=ProjectStatus.ACTIVE, row_version=Project.row_version + 1)
+            # Accepted, it leaves "Arquivadas": its page is the project's now.
+            .values(
+                status=ProjectStatus.ACTIVE,
+                row_version=Project.row_version + 1,
+                proposal_archived_at=None,
+            )
         )
         if accepted.rowcount != 1:  # archived or changed meanwhile
             raise ApiError(409, ErrorCode.PROJECT_CHANGED)

@@ -153,6 +153,82 @@ async def test_the_propostas_tab_lists_open_accepted_and_declined_proposals(
     assert {row["name"]: row["state"] for row in listed}["Casa do Lago"] == "open"
 
 
+async def archived(client, headers, project_id, value=True):
+    return await client.put(
+        f"/api/projects/{project_id}/proposal-archived", json={"archived": value}, headers=headers
+    )
+
+
+async def seen_by_a_client(client, path):
+    """The answer without the staff session, which stays for what follows."""
+    kept = list(client.cookies.jar)
+    client.cookies.clear()
+    try:
+        return (await client.get(path, headers=ALINEA)).status_code
+    finally:
+        for cookie in kept:
+            client.cookies.jar.set_cookie(cookie)
+
+
+def states(listed):
+    return {row["name"]: (row["state"], row["archived"]) for row in listed}
+
+
+async def test_archiving_puts_a_proposal_away_and_takes_its_page_offline(client, db_session, owner):
+    """ "Arquivar" (2 Dec 2026): apart from accepting or declining. A proposal not
+    accepted is offline for clients until "Desarquivar"; staff still see it."""
+    await make_proposal(db_session)
+    garden = await casa_jardim(client)
+    assert (await save(client, owner, garden["id"])).status_code == 201
+    assert await seen_by_a_client(client, "/api/pages/casa-jardim") == 200
+
+    assert (await archived(client, owner, garden["id"])).status_code == 204
+    assert (await archived(client, owner, garden["id"])).status_code == 204  # twice: the same
+    listed = (await client.get("/api/proposals", headers=owner)).json()
+    assert states(listed)["Casa Jardim"] == ("open", True)
+    for path in ("/api/pages/casa-jardim", "/api/pages/casa-jardim/proposal.pdf", "/casa-jardim"):
+        assert await seen_by_a_client(client, path) == 404, path
+    assert (await client.get("/api/pages/casa-jardim", headers=owner)).status_code == 200
+
+    assert (await archived(client, owner, garden["id"], False)).status_code == 204
+    listed = (await client.get("/api/proposals", headers=owner)).json()
+    assert states(listed)["Casa Jardim"] == ("open", False)
+    assert await seen_by_a_client(client, "/api/pages/casa-jardim") == 200
+
+
+async def test_an_archived_accepted_proposal_keeps_the_projects_page(client, db_session, owner):
+    await make_proposal(db_session)
+    garden = await casa_jardim(client)
+    await save(client, owner, garden["id"])
+    assert (await accept(client, owner, garden["id"])).status_code == 200
+    assert (await archived(client, owner, garden["id"])).status_code == 204
+    listed = (await client.get("/api/proposals", headers=owner)).json()
+    assert states(listed)["Casa Jardim"] == ("accepted", True)
+    assert await seen_by_a_client(client, "/api/pages/casa-jardim") == 200
+
+
+async def test_accepting_an_archived_proposal_brings_it_back(client, db_session, owner):
+    await make_proposal(db_session)
+    garden = await casa_jardim(client)
+    await save(client, owner, garden["id"])
+    await archived(client, owner, garden["id"])
+    assert (await accept(client, owner, garden["id"])).status_code == 200
+    listed = (await client.get("/api/proposals", headers=owner)).json()
+    assert states(listed)["Casa Jardim"] == ("accepted", False)
+    assert await seen_by_a_client(client, "/api/pages/casa-jardim") == 200
+
+
+async def test_only_a_proposal_is_archived_here(client, db_session, owner):
+    """A project that never was a proposal, or another office's, isn't found."""
+    garden = await casa_jardim(client)  # an active project with no proposal
+    assert (await archived(client, owner, garden["id"])).status_code == 404
+    await make_proposal(db_session)
+    norte = await sign_in_as(
+        client, db_session, "dona@norte.example", Role.OWNER, host=NORTE, slug="norte"
+    )
+    assert (await archived(client, norte, garden["id"])).status_code == 404
+
+
 async def test_a_proposal_never_saved_cant_be_accepted(client, db_session, owner):
     """A stale page or a direct call: it would become a project with no proposal,
     gone from the Propostas tab (Claude's review, PR #168)."""
