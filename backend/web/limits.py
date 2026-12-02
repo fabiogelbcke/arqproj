@@ -62,6 +62,7 @@ FIELD_LIMITS: dict[str, int] = {
     "shareFiles": SHARE_FILES_MAX,  # a comparison counts as its two images
     # Proposals (A42).
     "proposalClient": proposal.CLIENT_MAX,
+    "proposalLocation": proposal.LOCATION_MAX,
     "proposalCity": proposal.CITY_MAX,
     "proposalAddress": proposal.ADDRESS_MAX,
     "proposalPhone": proposal.PHONE_MAX,

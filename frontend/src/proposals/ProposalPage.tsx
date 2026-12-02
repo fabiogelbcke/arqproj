@@ -19,6 +19,7 @@ import { useUnsavedChangesGuard } from "../ui/useUnsavedChangesGuard";
 import { SETUP_PARAM } from "../projects/setup";
 import { ProposalLetter } from "./ProposalLetter";
 import {
+  areaText,
   formatAmount,
   instalments,
   parseAmount,
@@ -38,6 +39,7 @@ import styles from "./proposals.module.css";
 import { ServicesStep } from "./ServicesStep";
 import { useOffice } from "../office/office";
 import { useMe } from "../session/session";
+import { parsedArea } from "../portfolio/portfolio";
 
 // A service as the form keeps it: a key to follow it as the list changes, and a
 // removed one stays in its place, with "Desfazer", until the next save.
@@ -49,6 +51,8 @@ const kept = (services: DraftService[]): Preset[] =>
 
 type Draft = {
   client_name: string;
+  location: string;
+  area: string; // as typed: "120", "85,5"
   city: string;
   date: string; // YYYY-MM-DD
   intro: string;
@@ -67,6 +71,8 @@ type Draft = {
 function draftFrom(start: Generator["start"], locale: string): Draft {
   return {
     client_name: start.client_name,
+    location: start.location ?? "",
+    area: start.area != null ? areaText(Number(start.area), locale) : "",
     city: start.city ?? "",
     date: start.date,
     intro: start.intro ?? "",
@@ -103,6 +109,8 @@ function check(draft: Draft, locale: string, t: Translate): Checked {
   const fee = parseAmount(draft.fee, locale);
   const services = kept(draft.services);
   if (!draft.client_name.trim()) return { problem: t("proposal.generator.needsClient") };
+  const area = parsedArea(draft.area);
+  if (area === undefined) return { problem: t("proposal.generator.badArea") };
   if (services.length === 0) return { problem: t("proposal.generator.needsService") };
   if (services.some((s) => !s.title.trim())) return { problem: t("proposal.generator.needsServiceTitle") };
   if (!fee) return { problem: t("proposal.generator.needsFee") };
@@ -115,6 +123,7 @@ function check(draft: Draft, locale: string, t: Translate): Checked {
   return {
     content: {
       ...draft,
+      area: area || null,
       services,
       fee,
       payments: payments as { amount: number; when: string }[],
@@ -128,6 +137,7 @@ function previewBody(draft: Draft, locale: string): Schemas["ProposalStart"] {
   return {
     ...draft,
     client_name: draft.client_name.trim() || "—",
+    area: parsedArea(draft.area) || null, // one not yet a number: left out
     services: kept(draft.services).filter((s) => s.title.trim()),
     fee: parseAmount(draft.fee, locale) || null,
     payments: draft.payments.flatMap((p) => {
@@ -397,6 +407,26 @@ function Generator({ data, onSaved }: { data: Generator; onSaved: (version: numb
                 value={draft.date}
                 onChange={(date) => date && change({ date })}
                 isRequired
+              />
+            </div>
+            {/* Where the work is and its area: optional, one line under the
+                client's name. A new proposal starts from the project's details. */}
+            <div className={styles.work}>
+              <TextField
+                label={t("proposal.generator.location")}
+                description={t("proposal.generator.workHint")}
+                value={draft.location}
+                onChange={(location) => change({ location })}
+                maxLength={LIMITS.proposalLocation}
+                placeholder="Rua das Palmeiras, 120 – Joinville"
+              />
+              <TextField
+                label={t("proposal.generator.area")}
+                value={draft.area}
+                onChange={(area) => change({ area })}
+                inputMode="decimal"
+                suffix="m²"
+                placeholder="120"
               />
             </div>
           </section>

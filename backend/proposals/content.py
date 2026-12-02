@@ -8,6 +8,7 @@ ever creeps in.
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from typing import Annotated
 
 from pydantic import BaseModel, Field, field_validator
@@ -17,6 +18,7 @@ from backend.tenancy.models import Locale
 
 CLIENT_MAX = 80
 CITY_MAX = 60
+LOCATION_MAX = 120  # where the work is: "Rua das Palmeiras, 120 – Joinville"
 ADDRESS_MAX = 120
 PHONE_MAX = 40
 EMAIL_MAX = 100
@@ -70,6 +72,10 @@ class ProposalContent(BaseModel):
     the PDF always shows the office's current ones."""
 
     client_name: str = Field(max_length=CLIENT_MAX)
+    # Optional (2 Dec 2026, Fabio): where the work is and its area, one line
+    # under the client's name. Versions saved before have neither.
+    location: str = Field(default="", max_length=LOCATION_MAX)
+    area: float | None = Field(default=None, gt=0, lt=10_000_000_000)  # m², two decimals
     city: str = Field(default="", max_length=CITY_MAX)
     date: date
     intro: str = Field(default="", max_length=INTRO_MAX)
@@ -90,6 +96,7 @@ class ProposalContent(BaseModel):
 
     @field_validator(
         "client_name",
+        "location",
         "city",
         "intro",
         "notes",
@@ -102,6 +109,11 @@ class ProposalContent(BaseModel):
     @classmethod
     def _trimmed(cls, value: str) -> str:
         return _tidy(value)
+
+    @field_validator("area")
+    @classmethod
+    def _cents(cls, value: float | None) -> float | None:
+        return round(value, 2) if value is not None else None
 
     @field_validator("client_name")
     @classmethod
@@ -117,6 +129,17 @@ class ProposalContent(BaseModel):
         if any(len(line) > LINE_MAX for line in lines):
             raise ValueError("a line is too long")
         return [line for line in lines if line]
+
+
+# -- the work's line -------------------------------------------------------------
+
+
+def area_text(area: float | Decimal, locale: Locale) -> str:
+    """As people write it: "1.250 m²", "85,5 m²" (in English "1,250 m²")."""
+    written = f"{Decimal(str(area)):,.2f}".rstrip("0").rstrip(".")
+    if locale is not Locale.EN:
+        written = written.translate(str.maketrans(",.", ".,"))
+    return f"{written} m²"
 
 
 # -- amounts ---------------------------------------------------------------------

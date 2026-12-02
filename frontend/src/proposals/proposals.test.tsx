@@ -93,6 +93,7 @@ const PROPOSAL: ProposalView = {
   version: 2,
   date_line: "Joinville, 28 de outubro de 2026",
   client_name: "Helena Duarte",
+  work_line: "",
   intro: "Conforme solicitação, segue nossa proposta.",
   services: [{ title: "Briefing", description: "Conversas sobre o programa." }],
   fee: "R$ 29.000,00",
@@ -204,6 +205,13 @@ describe("a project's page while it is a proposal", () => {
     expect(
       screen.queryByRole("navigation", { name: "Ferramentas do escritório" }),
     ).toBeNull();
+  });
+
+  it("names the work's location and area under the date, when given (2 Dec 2026)", async () => {
+    client({ ...PAGE, proposal: { ...PROPOSAL, work_line: "Local: Joinville · Área: 380 m²" } });
+    expect(
+      await screen.findByText("Local: Joinville · Área: 380 m²"),
+    ).toBeInTheDocument();
   });
 
   it("offers WhatsApp for the office's WhatsApp number", async () => {
@@ -342,6 +350,7 @@ const GENERATOR: Generator = {
   row_version: 3,
   start: {
     client_name: "Helena Duarte",
+    location: "",
     city: "Joinville",
     date: "2026-10-28",
     intro: "Abertura padrão.",
@@ -564,6 +573,62 @@ describe("the proposal generator", () => {
       { amount: 1_450_000, when: "30 dias após" },
     ]);
     expect((body.services as unknown[]).length).toBe(2);
+  });
+
+  it("starts from the project's location and area, sends them, and refuses an area that isn't one", async () => {
+    const sent = generator({
+      "GET /api/projects/p-1/proposal": () => ({
+        body: {
+          ...GENERATOR,
+          start: { ...GENERATOR.start, location: "Joinville", area: 1250.5, fee: 100_000 },
+        },
+      }),
+      "POST /api/projects/p-1/proposals": () => ({
+        status: 201,
+        body: { version: 1, created_at: "2026-12-02T12:00:00Z", created_by: "Ana" },
+      }),
+    });
+    const area = await screen.findByLabelText("Área (opcional)");
+    expect(area).toHaveValue("1.250,5");
+    expect(screen.getByLabelText("Local da obra (opcional)")).toHaveValue("Joinville");
+
+    await userEvent.clear(area);
+    await userEvent.type(area, "muitos");
+    const save = screen.getByRole("button", { name: "Salvar proposta" });
+    await userEvent.click(save);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Escreva a área só com números, como 120 ou 85,5.",
+    );
+    expect(sent.some((r) => r.path.endsWith("/proposals"))).toBe(false);
+
+    await userEvent.clear(area);
+    await userEvent.type(area, "212,5");
+    await userEvent.click(save);
+    await waitFor(() =>
+      expect(sent.some((r) => r.path.endsWith("/proposals"))).toBe(true),
+    );
+    const body = sent.find((r) => r.path.endsWith("/proposals"))!
+      .body as Record<string, unknown>;
+    expect([body.location, body.area]).toEqual(["Joinville", 212.5]);
+  });
+
+  it("leaves the area out when it is left empty", async () => {
+    const sent = generator({
+      "GET /api/projects/p-1/proposal": () => ({
+        body: { ...GENERATOR, start: { ...GENERATOR.start, fee: 100_000 } },
+      }),
+      "POST /api/projects/p-1/proposals": () => ({
+        status: 201,
+        body: { version: 1, created_at: "2026-12-02T12:00:00Z", created_by: "Ana" },
+      }),
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Salvar proposta" }));
+    await waitFor(() =>
+      expect(sent.some((r) => r.path.endsWith("/proposals"))).toBe(true),
+    );
+    const body = sent.find((r) => r.path.endsWith("/proposals"))!
+      .body as Record<string, unknown>;
+    expect([body.location, body.area]).toEqual(["", null]);
   });
 
   it("warns when the instalments don't add up to the fee", async () => {

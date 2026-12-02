@@ -37,12 +37,13 @@ from backend.identity.emails import is_email, tidy_email
 from backend.identity.models import User
 from backend.office.models import LogoType, OfficeProfile
 from backend.office.profile import profile as load_profile
-from backend.projects.enums import ProjectStatus
-from backend.projects.models import Project, ProjectSlug
+from backend.projects.enums import DetailKey, ProjectStatus
+from backend.projects.models import Project, ProjectDetail, ProjectSlug
 from backend.projects.stages import BuiltinText, builtin_texts, stage_texts
 from backend.proposals.content import (
     AMOUNT_MAX,
     INTRO_MAX,
+    LOCATION_MAX,
     NOTES_MAX,
     SERVICES_MAX,
     ProposalContent,
@@ -55,7 +56,7 @@ from backend.proposals.models import (
     Proposal,
     ProposalServicePreset,
 )
-from backend.proposals.pdf import date_line, fill, render, texts
+from backend.proposals.pdf import date_line, fill, render, texts, work_line
 from backend.storage.base import StorageError
 from backend.storage.connections import storage_for
 from backend.storage.models import StorageConnection
@@ -170,6 +171,9 @@ class ProposalOut(BaseModel):
     version: int
     date_line: str  # "Joinville, 7 de outubro de 2026"
     client_name: str
+    # "Local: … · Área: 380 m²", under the client's name in the letter and under the
+    # date on the client's page; "" without either.
+    work_line: str
     intro: str
     services: list[ServiceOut]
     fee: str  # "" while the generator has no fee yet
@@ -191,6 +195,7 @@ def proposal_out(content: ProposalContent, version: int, locale: Locale, url: st
         version=version,
         date_line=date_line(content, locale),
         client_name=content.client_name,
+        work_line=work_line(content, locale),
         intro=content.intro,
         services=[ServiceOut(title=s.title, description=s.description) for s in content.services],
         fee=money(content.fee, locale) if content.fee else "",
@@ -296,6 +301,23 @@ async def _project(db: AsyncSession, project_id: uuid.UUID) -> Project:
     if project is None:
         raise ApiError(404, ErrorCode.PROJECT_NOT_FOUND)
     return project
+
+
+async def _work(db: AsyncSession, project_id: uuid.UUID) -> tuple[str, float | None]:
+    """A new proposal's location and area, from the project's details when it
+    has them: its location, and its total area, else its built one."""
+    found = {
+        key: (text, number)
+        for key, text, number in await db.execute(
+            select(ProjectDetail.key, ProjectDetail.value_text, ProjectDetail.value_number).where(
+                ProjectDetail.project_id == project_id
+            )
+        )
+    }
+    location = (found.get(DetailKey.LOCATION) or ("", None))[0] or ""
+    areas = (found.get(key, ("", None))[1] for key in (DetailKey.TOTAL_AREA, DetailKey.BUILT_AREA))
+    area = next((a for a in areas if a), None)
+    return location[:LOCATION_MAX], float(area) if area and area > 0 else None
 
 
 def _today(tenant: CurrentTenant) -> date:
@@ -431,8 +453,11 @@ async def generator(
     if newest is not None:
         start = ProposalStart.model_validate(newest.content)
     else:
+        location, area = await _work(db, project.id)
         start = ProposalStart(
             client_name=project.client_name,
+            location=location,
+            area=area,
             city=office.city,
             date=_today(tenant),
             intro=intro,

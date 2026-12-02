@@ -13178,6 +13178,25 @@
             "maxLength": 80,
             "title": "Client Name"
           },
+          "location": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Location",
+            "default": ""
+          },
+          "area": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMaximum": 10000000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area"
+          },
           "city": {
             "type": "string",
             "maxLength": 60,
@@ -13290,6 +13309,10 @@
             "type": "string",
             "title": "Client Name"
           },
+          "work_line": {
+            "type": "string",
+            "title": "Work Line"
+          },
           "intro": {
             "type": "string",
             "title": "Intro"
@@ -13357,6 +13380,7 @@
           "version",
           "date_line",
           "client_name",
+          "work_line",
           "intro",
           "services",
           "fee",
@@ -13461,6 +13485,25 @@
             "type": "string",
             "maxLength": 80,
             "title": "Client Name"
+          },
+          "location": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Location",
+            "default": ""
+          },
+          "area": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMaximum": 10000000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area"
           },
           "city": {
             "type": "string",

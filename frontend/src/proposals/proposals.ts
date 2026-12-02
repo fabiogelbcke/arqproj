@@ -127,6 +127,11 @@ export function typedAmount(typed: string, locale: string): string {
 }
 
 /** Centavos as the field shows them: 2900000 → "29.000,00" (pt-BR). */
+/** An area as people write it in the field: "1.250,5" (pt-BR), "1,250.5" (en). */
+export function areaText(area: number, locale: string): string {
+  return new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(area);
+}
+
 export function formatAmount(centavos: number, locale: string): string {
   return new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(centavos / 100);
 }

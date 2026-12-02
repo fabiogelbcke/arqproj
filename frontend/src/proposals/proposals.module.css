@@ -33,6 +33,9 @@
 /* Top-aligned: one field's hint under it doesn't push the other's input down. */
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
 @media (max-width: 560px) { .pair { grid-template-columns: 1fr; } }
+/* The work's location, wide, and its area, narrow: one row under the client. */
+.work { display: grid; grid-template-columns: minmax(0, 1fr) 9.5rem; gap: 12px; align-items: start; margin-top: 12px; }
+@media (max-width: 560px) { .work { grid-template-columns: 1fr; } }
 .withDefault { display: grid; gap: 8px; }
 .saveDefault { justify-self: start; }
 

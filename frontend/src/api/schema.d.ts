@@ -3633,6 +3633,13 @@ export interface components {
             /** Client Name */
             client_name: string;
             /**
+             * Location
+             * @default
+             */
+            location: string;
+            /** Area */
+            area?: number | null;
+            /**
              * City
              * @default
              */
@@ -3703,6 +3710,8 @@ export interface components {
             date_line: string;
             /** Client Name */
             client_name: string;
+            /** Work Line */
+            work_line: string;
             /** Intro */
             intro: string;
             /** Services */
@@ -3766,6 +3775,13 @@ export interface components {
         ProposalStart: {
             /** Client Name */
             client_name: string;
+            /**
+             * Location
+             * @default
+             */
+            location: string;
+            /** Area */
+            area?: number | null;
             /**
              * City
              * @default

@@ -9,8 +9,8 @@ import pytest
 from sqlalchemy import text
 
 from backend.identity.models import Role
-from backend.proposals.content import ProposalContent, in_words, money
-from backend.proposals.pdf import render
+from backend.proposals.content import ProposalContent, area_text, in_words, money
+from backend.proposals.pdf import render, work_line
 from backend.tenancy.models import Locale
 from backend.tests import test_office
 from backend.tests.test_office import ALINEA, NORTE, PNG, sign_in_as
@@ -624,6 +624,48 @@ async def test_the_page_shows_the_proposal_with_its_amounts_written_out(client, 
     assert shown["not_included"] == ["Projeto estrutural", "Projeto de paisagismo"]
 
 
+async def test_a_new_proposal_takes_the_projects_location_and_area(client, db_session, owner):
+    from backend.tests.test_page_edit import edit
+
+    await edit(
+        client,
+        owner,
+        "PATCH",
+        "/content",
+        details=[
+            {"key": "location", "value": "Rua das Araucárias, 45 – Joinville"},
+            {"key": "built_area", "value": "212,5"},
+        ],
+    )
+    await make_proposal(db_session)
+    found = await casa_jardim(client)
+    first = (await client.get(f"/api/projects/{found['id']}/proposal", headers=owner)).json()
+    assert (first["start"]["location"], first["start"]["area"]) == (
+        "Rua das Araucárias, 45 – Joinville",
+        212.5,
+    )
+
+
+async def test_location_and_area_are_optional_and_shown_under_the_client(client, db_session, owner):
+    await make_proposal(db_session)
+    found = await casa_jardim(client)
+    assert (await save(client, owner, found["id"])).status_code == 201
+    shown = (await client.get("/api/pages/casa-jardim", headers=ALINEA)).json()["proposal"]
+    assert shown["work_line"] == ""
+
+    saved = await save(client, owner, found["id"], location=" Joinville ", area=1250.5)
+    assert saved.status_code == 201, saved.text
+    shown = (await client.get("/api/pages/casa-jardim", headers=ALINEA)).json()["proposal"]
+    assert shown["work_line"] == "Local: Joinville · Área:\u00a01.250,5\u00a0m²"
+
+
+@pytest.mark.parametrize("area", [0, -3, "muito", 10_000_000_000])
+async def test_an_area_that_isnt_one_is_refused(client, db_session, owner, area):
+    await make_proposal(db_session)
+    found = await casa_jardim(client)
+    assert (await save(client, owner, found["id"], area=area)).status_code == 422
+
+
 # -- presets and defaults -------------------------------------------------------------
 
 
@@ -727,6 +769,30 @@ def test_the_pdf_says_what_the_proposal_holds():
         "ALINEA",  # no logo: the office's name at the top
     ):
         assert expected in drawn, expected
+
+
+def test_the_pdf_names_the_works_location_and_area_when_given():
+    bare = ProposalContent.model_validate(content())
+    assert work_line(bare, Locale.PT_BR) == ""
+    given = ProposalContent.model_validate(content(location="Joinville", area=380))
+    pdf = render(
+        given, office_name="Alinea", project_name="Casa Jardim", logo=None, locale=Locale.PT_BR
+    )
+    assert "Local: Joinville · Área: 380 m²" in pdf_text(pdf)
+    only_area = ProposalContent.model_validate(content(area=85.5))
+    assert work_line(only_area, Locale.EN) == "Area:\u00a085.5\u00a0m²"
+
+
+@pytest.mark.parametrize(
+    ("area", "pt", "en"),
+    [
+        (380, "380 m²", "380 m²"),
+        (1250.5, "1.250,5 m²", "1,250.5 m²"),
+        (12.25, "12,25 m²", "12.25 m²"),
+    ],
+)
+def test_areas_are_written_as_people_write_them(area, pt, en):
+    assert (area_text(area, Locale.PT_BR), area_text(area, Locale.EN)) == (pt, en)
 
 
 def test_the_pdf_draws_any_text_and_survives_a_broken_logo():
