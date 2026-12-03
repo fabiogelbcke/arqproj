@@ -1034,7 +1034,7 @@ async def test_the_offices_networks_show_at_the_top_and_in_the_footer(client, st
     )
     assert top.index("instagram.com") < top.index("linkedin.com")
     explore = page.split('<ul class="explore">')[1].split("</ul>")[0]
-    assert "<h2>Redes e explorar</h2>" in page
+    assert '<h2 class="sr-only">Redes e explorar</h2>' in page
     assert '<a href="https://www.instagram.com/alinea" rel="noopener"><span>Instagram' in explore
     assert (
         explore.index("instagram.com") < explore.index("linkedin.com") < explore.index("#projetos")
@@ -1054,7 +1054,7 @@ async def test_the_offices_networks_show_at_the_top_and_in_the_footer(client, st
     await client.patch("/api/portfolio", json={"links": {}}, headers=staff)
     without = (await client.get("/", headers=ALINEA)).text  # no networks: no marks
     assert '<div class="follow">' not in without and "instagram.com" not in without
-    assert "<h2>Explorar</h2>" in without  # the column keeps the page's sections
+    assert '<h2 class="sr-only">Explorar</h2>' in without  # the column keeps the page's sections
 
 
 def footer_of(page: str) -> str:
@@ -1092,6 +1092,8 @@ async def test_the_footer_shows_the_office_its_ways_and_the_pages_sections(
     assert 'href="https://myunio.app/"' in footer and 'src="/brand/unio.png"' in footer
     assert '<source srcset="/brand/unio-dark.png" media="(prefers-color-scheme: dark)">' in footer
     assert 'href="/painel/">Acesso da equipe</a>' in footer
+    # The columns' titles are for screen readers only (3 Dec 2026).
+    assert '<h2 class="sr-only">Contato</h2>' in footer
     # The arrow only where a link opens another site.
     for item in ways.split("<li>")[1:]:
         assert ('class="go"' in item) == ("wa.me" in item or "google.com/maps" in item), item
@@ -1110,7 +1112,7 @@ async def test_an_office_with_no_city_or_ways_saved_has_neither_in_its_footer(cl
     await publish(client, staff)
     footer = footer_of((await client.get("/", headers=ALINEA)).text)
     assert 'class="place"' not in footer and 'class="ways"' not in footer
-    assert "<h2>Contato</h2>" not in footer and 'href="/#projetos"' in footer
+    assert "Contato</h2>" not in footer and 'href="/#projetos"' in footer
 
 
 MP4 = b"\x00\x00\x00\x18ftypmp42" + bytes(range(256)) * 4
