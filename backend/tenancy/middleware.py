@@ -29,6 +29,7 @@ EXEMPT_PATHS = frozenset(
         "/brand/portfolio.css",
         "/brand/portfolio.js",
         "/brand/unio.png",
+        "/brand/unio-dark.png",
         "/health",
         "/api/docs",
         "/api/openapi.json",

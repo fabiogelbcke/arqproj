@@ -58,6 +58,7 @@ PUBLIC = {
     "GET /brand/portfolio.css": "a static file",
     "GET /brand/portfolio.js": "a static file",
     "GET /brand/unio.png": "a static file",
+    "GET /brand/unio-dark.png": "a static file",
     "GET /tour-projeto": "the example project",
     "GET /share/exemplo": "the example project's share link",
     "GET /privacidade": "the privacy policy",
