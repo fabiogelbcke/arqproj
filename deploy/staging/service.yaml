@@ -71,11 +71,11 @@ spec:
             - name: EMAIL_OFFICE_DOMAINS
               value: '{"alinea": "alineaarquitetos.com"}'
             # Client updates and reminders by WhatsApp (A47, A48), through Meta's Cloud
-            # API: Unio's number (+55 47 3170-4880), shared with production. Outside
-            # production only WHATSAPP_TEST_NUMBERS (a secret: people's numbers)
-            # receive messages.
+            # API: staging's own number (+1 555-845-0878; production has +55 47
+            # 3170-4880). Outside production only WHATSAPP_TEST_NUMBERS (a secret:
+            # people's numbers) receive messages.
             - name: WHATSAPP_PHONE_NUMBER_ID
-              value: "1496834270177830"
+              value: "1498380840017519"
             # Secrets, read from Secret Manager by name; values never in the repo.
             - name: GOOGLE_OAUTH_CLIENT_SECRET
               valueFrom:
