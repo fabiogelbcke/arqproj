@@ -55,7 +55,7 @@ img{display:block;max-width:100%;height:auto}
 /* The office's own words, after the works. */
 .intro{padding-block:64px 88px;border-top:1px solid var(--line)}
 .intro .label{margin-bottom:20px}
-.intro p{max-width:900px;font-size:clamp(20px,2.2vw,28px);line-height:1.4;letter-spacing:-.015em}
+.intro p{max-width:900px;font-size:clamp(20px,2.2vw,24px);text-align:justify;line-height:1.4;letter-spacing:-.015em}
 .intro p+p{margin-top:16px}
 
 /* One work: its photos large, one at a time, each at its own shape and never
