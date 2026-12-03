@@ -68,6 +68,12 @@ def logo() -> FileResponse:
     return FileResponse(PUBLIC / "unio.png", media_type="image/png", headers=HEADERS)
 
 
+@router.api_route("/brand/unio-dark.png", methods=["GET", "HEAD"])
+def logo_dark() -> FileResponse:
+    """For dark pages: the wordmark light, the mark's greens as they are."""
+    return FileResponse(PUBLIC / "unio-dark.png", media_type="image/png", headers=HEADERS)
+
+
 def example(request: Request) -> Response:
     """The client page's bundle, which draws the example (or its shared link)."""
     shell = Path(request.app.state.settings.frontend_dist) / "client.html"

@@ -178,11 +178,10 @@ footer .icon{width:16px;height:16px;margin-top:2px}
 footer .go{display:inline-block;width:10px;height:10px;margin-left:1px;vertical-align:0}
 footer .base{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px 32px;margin-top:28px;padding-top:16px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
 footer .made{text-decoration:none;white-space:nowrap}
-footer .made img{display:inline-block;width:auto;height:11px;margin-left:3px;vertical-align:-1px}
+footer .made picture{display:inline-block;margin-left:3px}
+footer .made img{display:inline-block;width:auto;height:11px;vertical-align:-1px}
 footer .staff{text-decoration:none}
 footer .staff:hover{color:var(--ink)}
-/* Unio's wordmark is black: light on a dark page, its colours kept. */
-@media (prefers-color-scheme:dark){footer .made img{filter:invert(1) hue-rotate(180deg)}}
 
 /* The office's card: its address until the portfolio is published. */
 .card{box-sizing:border-box;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:48px 24px;text-align:center}

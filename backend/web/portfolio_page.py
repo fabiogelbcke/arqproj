@@ -345,7 +345,10 @@ def _footer(
         f'<footer id="contato" class="wrap"><div class="columns">{columns}</div>'
         f'<div class="base"><p>© {year} {name} • '
         f'<a class="made" href="https://myunio.app/" rel="noopener">{escape(t["madeWith"])} '
-        '<img src="/brand/unio.png" alt="Unio" width="5334" height="1040" loading="lazy"></a></p>'
+        # A dark page gets the light wordmark, its greens kept (a filter would muddy them).
+        '<picture><source srcset="/brand/unio-dark.png" media="(prefers-color-scheme: dark)">'
+        '<img src="/brand/unio.png" alt="Unio" width="5334" height="1040" loading="lazy"></picture>'
+        "</a></p>"
         f'<a class="staff" href="/painel/">{escape(t["staff"])}\u00a0{_icon("go", "go")}</a></div>'
         "</footer>"
     )

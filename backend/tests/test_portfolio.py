@@ -1090,6 +1090,7 @@ async def test_the_footer_shows_the_office_its_ways_and_the_pages_sections(
     year = datetime.now(ZoneInfo("America/Sao_Paulo")).year  # the office's, as the page has it
     assert f"© {year} {escape(name)}" in footer
     assert 'href="https://myunio.app/"' in footer and 'src="/brand/unio.png"' in footer
+    assert '<source srcset="/brand/unio-dark.png" media="(prefers-color-scheme: dark)">' in footer
     assert 'href="/painel/">Acesso da equipe' in footer
 
     await client.patch("/api/portfolio", json={"intro": "Arquitetura sem pressa."}, headers=staff)
