@@ -101,3 +101,28 @@ ICON_PATHS: dict[SocialNetwork, str] = {
         "9-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z"
     ),
 }
+
+
+# The footer's ways to reach the office, and the arrow after each of its links:
+# outlines on the same 24 × 24 grid, drawn here, in the text's colour (stroked,
+# where the networks' marks are filled).
+CONTACT_ICONS: dict[str, str] = {
+    "email": (
+        '<rect x="3" y="5" width="18" height="14" rx="2"></rect>'
+        '<path d="m3.5 6.5 8.5 7 8.5-7"></path>'
+    ),
+    "whatsapp": (
+        '<path d="M12 3a9 9 0 0 0-7.8 13.5L3 21l4.6-1.2A9 9 0 1 0 12 3z"></path>'
+        '<path d="M9.2 8.2c-.4 3.4 3.2 7 6.6 6.6l.6-1.6-2-1-.9.8a4.4 4.4 0 0 1-2.5-2.5'
+        'l.8-.9-1-2z"></path>'
+    ),
+    "phone": (
+        '<path d="M5 4.5C5 13.6 10.4 19 19.5 19l1-3.4-4.2-1.7-1.8 1.6a10 10 0 0 1-5-5'
+        'l1.6-1.8L9.4 3.5z"></path>'
+    ),
+    "address": (
+        '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"></path>'
+        '<circle cx="12" cy="9.5" r="2.5"></circle>'
+    ),
+    "go": '<path d="M7 17 17 7M8 7h9v9"></path>',
+}

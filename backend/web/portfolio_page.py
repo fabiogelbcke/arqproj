@@ -25,11 +25,13 @@ import logging
 import re
 import uuid
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from functools import cache
 from html import escape
 from pathlib import Path
+from urllib.parse import quote_plus
+from zoneinfo import ZoneInfo
 
 from fastapi import Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -65,7 +67,7 @@ from backend.web.portfolio import (
     video_url,
     videos_by_entry,
 )
-from backend.web.portfolio_icons import ICON_PATHS
+from backend.web.portfolio_icons import CONTACT_ICONS, ICON_PATHS
 
 log = logging.getLogger(__name__)
 _CATALOGS = Path(__file__).resolve().parent.parent / "i18n"
@@ -263,6 +265,89 @@ def _nets(t: dict, profiles: list[tuple[str, str]]) -> str:
             for network, address in profiles
         )
         + "</p>"
+    )
+
+
+def _year(tenant: CurrentTenant) -> int:
+    """This year where the office is, for the footer's copyright."""
+    try:
+        return datetime.now(ZoneInfo(tenant.timezone)).year
+    except (KeyError, ValueError):
+        return datetime.now(ZoneInfo("America/Sao_Paulo")).year
+
+
+def _icon(name: str, kind: str = "icon") -> str:
+    return f'<svg class="{kind}" viewBox="0 0 24 24" aria-hidden="true">{CONTACT_ICONS[name]}</svg>'
+
+
+def _item(href: str, text: str, icon: str | None = None, outside: bool = False) -> str:
+    """One of the footer's links: its icon, its words and an arrow."""
+    rel = ' rel="noopener"' if outside else ""
+    return (
+        f'<li><a href="{href}"{rel}>{_icon(icon) if icon else ""}'
+        f"<span>{text}\u00a0{_icon('go', 'go')}</span></a></li>"
+    )
+
+
+def _footer(
+    t: dict,
+    office: OfficeProfile | None,
+    name: str,
+    profiles: list[tuple[str, str]],
+    home: str,
+    about: bool,
+    year: int,
+) -> str:
+    """The office's name over its city (where saved), the ways to reach it, its
+    networks with the page's sections, then a line with the copyright, Unio's
+    credit and the way in for staff. A column with nothing in it is left out."""
+    city = office.city if office else None
+    ways: list[str] = []
+    if office and office.contact_email:
+        email = escape(office.contact_email)
+        ways.append(_item(f"mailto:{email}", email, "email"))
+    if office and office.whatsapp and (wa := _whatsapp(office.whatsapp)):
+        ways.append(_item(wa, escape(office.whatsapp), "whatsapp", outside=True))
+    if office and office.phone:
+        digits = re.sub(r"[^\d+]", "", office.phone)
+        ways.append(_item(f"tel:{digits}", escape(office.phone), "phone"))
+    if office and office.address:
+        place = ", ".join(part for part in (office.address, city) if part)
+        query = quote_plus(place)
+        ways.append(
+            _item(
+                f"https://www.google.com/maps/search/?api=1&amp;query={query}",
+                escape(place),
+                "address",
+                outside=True,
+            )
+        )
+    explore = [
+        _item(escape(address), escape(t["networks"][network]), outside=True)
+        for network, address in profiles
+    ]
+    explore.append(_item(f"{home}#projetos", escape(t["works"])))
+    if about:
+        explore.append(_item(f"{home}#escritorio", escape(t["aboutOffice"])))
+    columns = (
+        f'<div class="who"><p class="office">{name}</p>'
+        + (f'<p class="place">{escape(city)}</p>' if city else "")
+        + "</div>"
+        + (
+            f'<div><h2>{escape(t["contact"])}</h2><ul class="ways">{"".join(ways)}</ul></div>'
+            if ways
+            else ""
+        )
+        + f"<div><h2>{escape(t['follow' if profiles else 'explore'])}</h2>"
+        f'<ul class="explore">{"".join(explore)}</ul></div>'
+    )
+    return (
+        f'<footer id="contato" class="wrap"><div class="columns">{columns}</div>'
+        f'<div class="base"><p>© {year} {name} • '
+        f'<a class="made" href="https://myunio.app/" rel="noopener">{escape(t["madeWith"])} '
+        '<img src="/brand/unio.png" alt="Unio" width="5334" height="1040" loading="lazy"></a></p>'
+        f'<a class="staff" href="/painel/">{escape(t["staff"])}\u00a0{_icon("go", "go")}</a></div>'
+        "</footer>"
     )
 
 
@@ -498,7 +583,6 @@ def _document(
             )
         image = photo_url(works[0][1][0]) if works else None
 
-    contact = _ways(office)
     # The office's networks: their marks beside the page's sections at the top,
     # and with their names in the footer. Discreet (the page's own colour, the
     # text's size), but seen on arriving and on leaving.
@@ -514,12 +598,6 @@ def _document(
         if profiles
         else ""
     )
-    social = (
-        f'<div><p class="label">{escape(t["follow"])}</p>{_nets(t, profiles)}</div>'
-        if profiles
-        else ""
-    )
-
     summary = escape(re.sub(r"\s+", " ", description).strip()[:200])
     origin = f"{request.url.scheme}://{request.headers.get('host', '')}"
     og_image = (
@@ -550,12 +628,7 @@ def _document(
 <nav><a href="{home}#projetos">{escape(t["works"])}</a>{office_link}\
 <a href="#contato">{escape(t["contact"])}</a></nav>{follow}</header>
 <main>{main}</main>
-<footer id="contato" class="wrap">
-<div><p class="label">{escape(t["contact"])}</p><p class="office">{name}</p>
-<p class="ways">{"".join(contact)}</p></div>
-{social}
-<p class="small"><a href="/painel/">{escape(t["staff"])}</a></p>
-</footer>
+{_footer(t, office, name, profiles, home, bool(intro.strip()), _year(tenant))}
 </body>
 </html>
 """
@@ -769,7 +842,7 @@ def _works(
     in the page, those of other sections hidden, so the menu switches sections
     in place (`portfolio.js`); without the script its links reload the page."""
     if not works:
-        return f'<p class="empty wrap">{escape(t["empty"])}</p>'
+        return f'<p class="empty wrap" id="projetos">{escape(t["empty"])}</p>'
 
     def slug(entry: PortfolioEntry) -> str:
         return (menu.get(entry.section_id) or ("", ""))[0]
