@@ -1091,7 +1091,12 @@ async def test_the_footer_shows_the_office_its_ways_and_the_pages_sections(
     assert f"© {year} {escape(name)}" in footer
     assert 'href="https://myunio.app/"' in footer and 'src="/brand/unio.png"' in footer
     assert '<source srcset="/brand/unio-dark.png" media="(prefers-color-scheme: dark)">' in footer
-    assert 'href="/painel/">Acesso da equipe' in footer
+    assert 'href="/painel/">Acesso da equipe</a>' in footer
+    # The arrow only where a link opens another site.
+    for item in ways.split("<li>")[1:]:
+        assert ('class="go"' in item) == ("wa.me" in item or "google.com/maps" in item), item
+    explore = footer.split('<ul class="explore">')[1].split("</ul>")[0]
+    assert 'class="go"' not in explore.split('href="/#projetos"')[1]
 
     await client.patch("/api/portfolio", json={"intro": "Arquitetura sem pressa."}, headers=staff)
     assert 'href="/#escritorio"><span>Sobre' in footer_of(

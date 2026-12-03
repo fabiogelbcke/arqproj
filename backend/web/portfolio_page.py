@@ -281,11 +281,14 @@ def _icon(name: str, kind: str = "icon") -> str:
 
 
 def _item(href: str, text: str, icon: str | None = None, outside: bool = False) -> str:
-    """One of the footer's links: its icon, its words and an arrow."""
+    """One of the footer's links: its icon and its words, and an arrow (↗) when it
+    opens another site (a network, WhatsApp, the map). Not for the page's own
+    sections, nor for email and phone, which open the visitor's own apps."""
     rel = ' rel="noopener"' if outside else ""
+    arrow = f"\u00a0{_icon('go', 'go')}" if outside else ""
     return (
         f'<li><a href="{href}"{rel}>{_icon(icon) if icon else ""}'
-        f"<span>{text}\u00a0{_icon('go', 'go')}</span></a></li>"
+        f"<span>{text}{arrow}</span></a></li>"
     )
 
 
@@ -349,7 +352,7 @@ def _footer(
         '<picture><source srcset="/brand/unio-dark.png" media="(prefers-color-scheme: dark)">'
         '<img src="/brand/unio.png" alt="Unio" width="5334" height="1040" loading="lazy"></picture>'
         "</a></p>"
-        f'<a class="staff" href="/painel/">{escape(t["staff"])}\u00a0{_icon("go", "go")}</a></div>'
+        f'<a class="staff" href="/painel/">{escape(t["staff"])}</a></div>'
         "</footer>"
     )
 
