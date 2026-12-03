@@ -23,12 +23,12 @@ img{display:block;max-width:100%;height:auto}
 .top nav{display:flex;gap:28px;margin-left:auto;font-size:13px;letter-spacing:.08em;text-transform:uppercase}
 .top nav a{text-decoration:none;padding-block:4px;border-bottom:1px solid transparent}
 .top nav a:hover{border-bottom-color:currentColor}
-/* The office's networks: their marks after the sections, and with their names in the footer. */
+/* The office's networks: their marks after the sections (their names in the footer). */
 .top .follow{display:flex;gap:14px;margin-left:12px;padding-left:26px;border-left:1px solid var(--line)}
-.top .follow a,footer .nets a{color:var(--muted);transition:color .2s}
-.top .follow a:hover,footer .nets a:hover{color:var(--ink)}
+.top .follow a{color:var(--muted);transition:color .2s}
+.top .follow a:hover{color:var(--ink)}
 .top .follow a{display:flex;padding-block:4px}
-.top .follow svg,footer .nets svg{width:17px;height:17px;fill:currentColor;flex:none}
+.top .follow svg{width:17px;height:17px;fill:currentColor;flex:none}
 
 /* The works: the first screen, a grid of covers under the menu of types. A
    work's title shows over its cover under the pointer (always where there is
@@ -158,13 +158,30 @@ img{display:block;max-width:100%;height:auto}
 .layer .work-top{padding-top:24px}
 .layer .post-head{padding-top:24px}
 
-footer{display:flex;justify-content:space-between;align-items:flex-end;gap:32px 56px;flex-wrap:wrap;border-top:1px solid var(--line);padding-block:48px 56px}
-footer .office{margin-top:10px;font-size:22px}
-footer .ways{display:flex;flex-wrap:wrap;gap:6px 24px;margin-top:8px;font-size:15px;color:var(--muted)}
-footer .small{margin-left:auto;font-size:12px;color:var(--muted)}
-footer .nets{display:flex;flex-wrap:wrap;gap:10px 24px;margin-top:10px;font-size:15px}
-footer .nets a{display:inline-flex;align-items:center;gap:9px;text-decoration:none;color:var(--ink)}
-footer .nets a:hover{text-decoration:underline;text-underline-offset:4px}
+/* The footer, compact: the office's name over its city; the ways to reach it, each
+   by an icon; its networks and the page's sections; then a line with the
+   copyright, Unio's credit and the way in for staff. Each link ends in an arrow. */
+footer{border-top:1px solid var(--line);padding-block:40px 20px}
+/* The ways to reach the office and the links each on one line, their columns
+   as wide as that; the name's column takes the rest. */
+footer .columns{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:24px 72px;align-items:start}
+footer .office{font-size:20px;line-height:1.2;letter-spacing:.01em;text-transform:uppercase}
+footer .place{margin-top:4px;font-size:14px;color:var(--muted)}
+footer h2{margin-bottom:10px;font-size:12px;font-weight:400;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+footer ul{display:grid;gap:6px;list-style:none;margin:0;padding:0;font-size:14px;line-height:1.45}
+footer li{display:flex}
+footer li a{display:inline-flex;align-items:flex-start;gap:8px;text-decoration:none}
+footer li span{white-space:nowrap}
+footer li a:hover span{text-decoration:underline}
+footer .icon,footer .go{flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+footer .icon{width:16px;height:16px;margin-top:2px}
+footer .go{display:inline-block;width:10px;height:10px;margin-left:1px;vertical-align:0}
+footer .base{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px 32px;margin-top:28px;padding-top:16px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+footer .made{text-decoration:none;white-space:nowrap}
+footer .made picture{display:inline-block;margin-left:3px}
+footer .made img{display:inline-block;width:auto;height:11px;vertical-align:-1px}
+footer .staff{text-decoration:none}
+footer .staff:hover{color:var(--ink)}
 
 /* The office's card: its address until the portfolio is published. */
 .card{box-sizing:border-box;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:48px 24px;text-align:center}
@@ -214,14 +231,18 @@ footer .nets a:hover{text-decoration:underline;text-underline-offset:4px}
   .lightbox .compare{width:min(100vw,calc((100vh - 144px) * var(--shape,1.5)))}
   .layer>.close{top:10px;width:40px;height:40px;margin:0 10px -40px auto;font-size:22px}
   .layer .work-top{padding-top:16px}
-  footer{flex-direction:column;align-items:flex-start}
-  footer .small{margin-left:0}
+  footer{padding-block:32px 20px}
+  footer .columns{grid-template-columns:auto auto;justify-content:start;gap:20px 48px}
+  footer .who{grid-column:1/-1}
+  footer li span{white-space:normal}
+  footer .base{margin-top:24px}
 }
 /* A phone upright, as the networks show a profile: the gallery three square
    covers across with hairline gaps (Instagram), the mosaic two columns (VSCO);
    no titles to see, the images alone. The title stays the link's name for a
    screen reader (the cover's alt is empty), so it is hidden as .sr-only is. */
 @media (max-width:540px){
+  footer .columns{grid-template-columns:1fr}
   .works{grid-template-columns:repeat(3,1fr);gap:2px}
   .frame{aspect-ratio:1}
   .works .title,.mosaic .title{width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;background:none}

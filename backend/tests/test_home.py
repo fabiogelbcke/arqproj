@@ -69,6 +69,18 @@ async def test_home_assets_are_typed_and_not_a_general_file_server():
             assert response.headers["x-content-type-options"] == "nosniff"
 
 
+async def test_unios_logo_for_dark_pages_is_served_too():
+    """The portfolio footer's on a dark page: the light wordmark, greens kept."""
+    app = create_app(Settings())
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="https://myunio.app"
+    ) as client:
+        response = await client.get("/brand/unio-dark.png")
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "image/png"
+        assert response.content.startswith(b"\x89PNG")
+
+
 async def test_public_home_does_not_bypass_tenant_checks_for_other_routes(monkeypatch):
     from backend.tenancy import middleware
 

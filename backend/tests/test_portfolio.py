@@ -5,6 +5,7 @@ import re
 import uuid
 from datetime import UTC, date, datetime
 from html import escape
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import text
@@ -1032,9 +1033,12 @@ async def test_the_offices_networks_show_at_the_top_and_in_the_footer(client, st
         "<svg" in top
     )
     assert top.index("instagram.com") < top.index("linkedin.com")
-    nets = page.split('<p class="nets">')[1].split("</p>")[0]
-    assert nets.count("<svg ") == 2 and "<span>Instagram</span></a>" in nets
-    assert "<span>LinkedIn</span></a>" in nets
+    explore = page.split('<ul class="explore">')[1].split("</ul>")[0]
+    assert "<h2>Redes e explorar</h2>" in page
+    assert '<a href="https://www.instagram.com/alinea" rel="noopener"><span>Instagram' in explore
+    assert (
+        explore.index("instagram.com") < explore.index("linkedin.com") < explore.index("#projetos")
+    )
 
     wrong = await client.patch(
         "/api/portfolio", json={"links": {"facebook": "https://evil.example/x"}}, headers=staff
@@ -1048,8 +1052,65 @@ async def test_the_offices_networks_show_at_the_top_and_in_the_footer(client, st
     assert list(kept) == ["instagram", "linkedin"]  # a refused change keeps them all
 
     await client.patch("/api/portfolio", json={"links": {}}, headers=staff)
-    without = (await client.get("/", headers=ALINEA)).text  # no networks: no marks, no block
-    assert '<div class="follow">' not in without and '<p class="nets">' not in without
+    without = (await client.get("/", headers=ALINEA)).text  # no networks: no marks
+    assert '<div class="follow">' not in without and "instagram.com" not in without
+    assert "<h2>Explorar</h2>" in without  # the column keeps the page's sections
+
+
+def footer_of(page: str) -> str:
+    return page.split('<footer id="contato"')[1].split("</footer>")[0]
+
+
+async def test_the_footer_shows_the_office_its_ways_and_the_pages_sections(
+    client, staff, db_session
+):
+    """The office's name over its city, the ways to reach it saved in its
+    settings (the address opening a map), the page's sections ("Sobre" only with
+    the office's words to go to), then the copyright, Unio's credit and the way
+    in for staff."""
+    entry = await add(client, staff)
+    await photo(client, staff, entry)
+    await client.patch("/api/office", json={"contact_email": "oi@alinea.example"}, headers=staff)
+    await db_session.execute(
+        text(
+            "UPDATE office_profiles SET phone = '(51) 3333-4444', whatsapp = '51 99999-0000', "
+            "address = 'Rua das Flores, 10', city = 'Porto Alegre, RS'"
+        )
+    )
+    await publish(client, staff)
+    name = (await client.get("/api/office", headers=staff)).json()["name"]
+    footer = footer_of((await client.get("/", headers=ALINEA)).text)
+    assert f'<p class="office">{escape(name)}</p><p class="place">Porto Alegre, RS</p>' in footer
+    ways = footer.split('<ul class="ways">')[1].split("</ul>")[0]
+    for way in ("mailto:oi@alinea.example", "https://wa.me/5551999990000", "tel:5133334444"):
+        assert f'href="{way}"' in ways, way
+    assert "query=Rua+das+Flores%2C+10%2C+Porto+Alegre%2C+RS" in ways
+    assert "Rua das Flores, 10, Porto Alegre, RS" in ways
+    assert 'href="/#projetos"' in footer and 'href="/#escritorio"' not in footer
+    year = datetime.now(ZoneInfo("America/Sao_Paulo")).year  # the office's, as the page has it
+    assert f"© {year} {escape(name)}" in footer
+    assert 'href="https://myunio.app/"' in footer and 'src="/brand/unio.png"' in footer
+    assert '<source srcset="/brand/unio-dark.png" media="(prefers-color-scheme: dark)">' in footer
+    assert 'href="/painel/">Acesso da equipe</a>' in footer
+    # The arrow only where a link opens another site.
+    for item in ways.split("<li>")[1:]:
+        assert ('class="go"' in item) == ("wa.me" in item or "google.com/maps" in item), item
+    explore = footer.split('<ul class="explore">')[1].split("</ul>")[0]
+    assert 'class="go"' not in explore.split('href="/#projetos"')[1]
+
+    await client.patch("/api/portfolio", json={"intro": "Arquitetura sem pressa."}, headers=staff)
+    assert 'href="/#escritorio"><span>Sobre' in footer_of(
+        (await client.get("/", headers=ALINEA)).text
+    )
+
+
+async def test_an_office_with_no_city_or_ways_saved_has_neither_in_its_footer(client, staff):
+    entry = await add(client, staff)
+    await photo(client, staff, entry)
+    await publish(client, staff)
+    footer = footer_of((await client.get("/", headers=ALINEA)).text)
+    assert 'class="place"' not in footer and 'class="ways"' not in footer
+    assert "<h2>Contato</h2>" not in footer and 'href="/#projetos"' in footer
 
 
 MP4 = b"\x00\x00\x00\x18ftypmp42" + bytes(range(256)) * 4
