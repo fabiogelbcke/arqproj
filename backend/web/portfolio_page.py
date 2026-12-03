@@ -303,7 +303,9 @@ def _footer(
 ) -> str:
     """The office's name over its city (where saved), the ways to reach it, its
     networks with the page's sections, then a line with the copyright, Unio's
-    credit and the way in for staff. A column with nothing in it is left out."""
+    credit and the way in for staff. A column with nothing in it is left out. The
+    columns' titles are for screen readers only (3 Dec 2026, Fabio): the office's
+    name lines up with each list's first item."""
     city = office.city if office else None
     ways: list[str] = []
     if office and office.contact_email:
@@ -337,11 +339,12 @@ def _footer(
         + (f'<p class="place">{escape(city)}</p>' if city else "")
         + "</div>"
         + (
-            f'<div><h2>{escape(t["contact"])}</h2><ul class="ways">{"".join(ways)}</ul></div>'
+            f'<div><h2 class="sr-only">{escape(t["contact"])}</h2>'
+            f'<ul class="ways">{"".join(ways)}</ul></div>'
             if ways
             else ""
         )
-        + f"<div><h2>{escape(t['follow' if profiles else 'explore'])}</h2>"
+        + f'<div><h2 class="sr-only">{escape(t["follow" if profiles else "explore"])}</h2>'
         f'<ul class="explore">{"".join(explore)}</ul></div>'
     )
     return (
