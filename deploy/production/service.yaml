@@ -89,6 +89,10 @@ spec:
               value: myunio.app
             - name: EMAIL_OFFICE_DOMAINS
               value: '{"alinea": "alineaarquitetos.com"}'
+            # Client updates and reminders by WhatsApp (A47, A48), through Meta's Cloud
+            # API: Unio's number (+55 47 3170-4880; staging has its own).
+            - name: WHATSAPP_PHONE_NUMBER_ID
+              value: "1496834270177830"
             # Secrets, read from Secret Manager by name; values never in the repo.
             - name: GOOGLE_OAUTH_CLIENT_SECRET
               valueFrom:
@@ -105,6 +109,23 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: portal-resend-api-key
+                  key: latest
+            # WhatsApp (A47): the "Unio API" system user's token, the Unio app's
+            # secret (signs Meta's webhook calls) and the webhook's verify token.
+            - name: WHATSAPP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: portal-production-whatsapp-token
+                  key: latest
+            - name: WHATSAPP_APP_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: portal-production-whatsapp-app-secret
+                  key: latest
+            - name: WHATSAPP_VERIFY_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: portal-production-whatsapp-verify-token
                   key: latest
           resources:
             limits:

@@ -161,7 +161,7 @@ businesses' numbers, which offices' own numbers would need later).
 | Phone number | A number not on WhatsApp, confirmed once by SMS or voice call (below) | ~10 min |
 | Display name | "Unio", reviewed by Meta | Usually 1–2 days |
 | Payment method | A card in WhatsApp Manager, billed in **BRL** (below) | ~5 min |
-| Templates | `unio_projeto_atualizado` (button "Abrir o projeto"), `unio_projeto_atualizado_reuniao` (also "Adicionar à agenda"), `unio_cadastro_confirmado`, `unio_confirmar_cadastro` (buttons "Quero receber" / "Não quero"), and the meeting reminders (A48) `unio_lembrete_reuniao` ("Abrir o projeto"), `unio_lembrete_local` (also "Ver no mapa") and `unio_lembrete_video` ("Entrar na reunião"), as submitted (below). Each link button's address is `https://myunio.app/w/{{1}}` (staging's test templates: staging's own address) | Minutes, at most ~24 h |
+| Templates | `unio_projeto_atualizado` (button "Abrir o projeto"), `unio_projeto_atualizado_reuniao` (also "Adicionar à agenda"), `unio_cadastro_confirmado`, `unio_confirmar_cadastro` (buttons "Quero receber" / "Não quero"), and the meeting reminders (A48) `unio_lembrete_reuniao` ("Abrir o projeto"), `unio_lembrete_local` (also "Ver no mapa") and `unio_lembrete_video` ("Entrar na reunião"), as submitted (below). Each link button's address is `https://myunio.app/w/{{1}}` (staging's number shares them, so its buttons open production's address) | Minutes, at most ~24 h |
 | Access token and webhook | A permanent token in Secret Manager, our webhook registered with Meta | Part of the coding |
 | Business verification (later) | Below | A few days to ~2 weeks |
 
@@ -176,10 +176,12 @@ so a new Messaging account for Unio must be created in BRL too.
 (subscribed to the account's events; still in development mode, no webhook
 address yet), billing in BRL. The number is **+55 47 3170-4880** (Numio,
 virtual landline, verified by voice call), phone number ID `1496834270177830`,
-used by staging and production alike: only `WHATSAPP_TEST_NUMBERS` receive
-staging's messages. Its display name "Unio" awaits Meta's review. A Meta-issued
-US number (+1 555-845-0878) from the setup is on the account too, unused, to be
-deleted: an unverified business has room for 2 numbers.
+production's. Its display name "Unio" awaits Meta's review. Staging has the
+Meta-issued US number from the setup, **+1 555-845-0878** (`1498380840017519`),
+so each has its own webhook address (Fabio, 2 Dec 2026;
+[infrastructure.md](infrastructure.md), "WhatsApp on staging"): only
+`WHATSAPP_TEST_NUMBERS` receive staging's messages. An unverified business has
+room for 2 numbers.
 
 **Templates as submitted (26 Nov 2026)**, pt_BR, Utility. Meta refuses a body
 that starts or ends with a variable, or has two variables with only spaces or
