@@ -164,7 +164,7 @@ def test_the_app_has_exactly_the_access_migrations_granted(migrated_url):
             ("comments", "INSERT"),
             # The portfolio: the office's to change, all of it.
             *((table, privilege) for table in PORTFOLIO_TABLES for privilege in CRUD),
-            # Files on R2 (A50): added and changed, never deleted (A31); a version
+            # Files in the bucket (A50): added and changed, never deleted (A31); a version
             # only learns things afterwards (column grants below); a pair can be undone.
             *((table, p) for table in ("file_sections", "files") for p in CRUD[:3]),
             ("file_versions", "SELECT"),
