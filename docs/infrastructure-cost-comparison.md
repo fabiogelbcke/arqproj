@@ -166,7 +166,8 @@ per million reads, with 10 GB, 1 million writes and 10 million reads free each
 month, and no charge for downloads
 ([Cloudflare R2 pricing](https://developers.cloudflare.com/r2/pricing/)).
 Browsers upload to and download from R2 directly through presigned links, so
-file bytes no longer count as Cloud Run outbound transfer or request time. At
+most file bytes no longer count as Cloud Run outbound transfer or request time;
+"Baixar tudo" zips and the portfolio's resized photos still pass through it. At
 today's size the bill is close to zero; storage becomes the cost that grows
 with offices.
 

@@ -19,7 +19,7 @@ a new entry too.
 
 ---
 
-## 2026-12-14 — A50 (revising A04, A10, A11, A25, A31, A34): project files move from Drive to Cloudflare R2
+## 2026-12-14 — A50 (revising A04, A10, A11, A25, A31, A34, A46): project files move from Drive to Cloudflare R2
 
 **Was:** each office's files lived in its own Google Drive, and Drive was the
 file database: pages listed stage folders live (A10), versions, sections,
@@ -36,13 +36,16 @@ kept apart by tenant ID in the object key; the database holds the file list
 (`file_sections`, `files`, `file_versions`, `file_comparisons`). Uploads and
 downloads go between the browser and R2 through presigned links, at most 500 MB
 a file, large ones in parts so they resume; staff change every file. Hiding and
-archiving set a date on the file's row; nothing is deleted, as before. Share
+archiving set a date on the file's row; nothing is deleted, as before.
+"Ocultar do cliente" now hides from clients only (staff still see the file),
+and a new "Arquivar" takes a file off the page for everyone; before-and-after
+pairs keep their title and labels in a row, not in names. Share
 links keep the versions picked (A37 unchanged). Offices switch one at a time, each in one
 planned evening after a migration command has copied and checked every file;
 no double write. Unio never changes anything already in an office's Drive;
 for a few days after each switch a job copies new files and versions into it,
-as the way back, then stops. Once R2 is the only copy, a bucket rule blocks
-deleting files for a period and the app's key can't delete. An upload's size is
+as the way back, then stops. A bucket rule blocks deleting files for a
+period, set up with the bucket before the first switch. An upload's size is
 checked when it finishes, its SHA-256 when its thumbnail is made, so the server
 never pulls a whole file just to check it.
 
