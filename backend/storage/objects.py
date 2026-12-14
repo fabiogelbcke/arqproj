@@ -13,10 +13,11 @@ Failures are a `StorageError`; R2's own words stay in `detail`, for the log.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import time
 import uuid
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
 import anyio
@@ -84,13 +85,19 @@ class SignedUpload:
 @dataclass(frozen=True)
 class Stored:
     """What was written: its size and fingerprint, computed from the bytes as they
-    went through, and whether R2's own record of the object (its ETag) matches
-    the same bytes."""
+    went through. Every piece is sent with its MD5, which R2 checks on arrival
+    and refuses on a mismatch. A single upload's ETag is also compared with the
+    bytes (the plan's check); an object sent in parts has an ETag whose rule R2
+    doesn't promise, so that check is None there."""
 
     size: int
     sha256: str
     md5: str  # of the whole object, to compare with Drive's
-    etag_matches: bool
+    etag_matches: bool | None
+
+
+class SizeMismatch(Exception):
+    """An upload in parts doesn't add up to the size the app agreed to."""
 
 
 @dataclass(frozen=True)
@@ -163,9 +170,32 @@ class ObjectStore:
             UPLOAD_SECONDS,
         )
 
-    async def finish_parts(self, key: str, upload_id: str, etags: dict[int, str]) -> None:
+    async def finish_parts(
+        self, key: str, upload_id: str, etags: dict[int, str], size: int
+    ) -> None:
         """Joins the parts, given each part's number and the ETag R2 answered it
-        with, into the object."""
+        with, into the object, only if R2's parts add up to the size agreed when
+        the upload began (each part's link can't bind its own): otherwise the
+        upload is abandoned and `SizeMismatch` raised, so no object larger than
+        agreed ever exists (deletes are blocked, A50)."""
+        sent = await self._parts_size(key, upload_id)
+        if sent != size:
+            await self.abandon_parts(key, upload_id)
+            raise SizeMismatch(f"{key}: {sent} bytes sent, {size} agreed")
+        await self._complete(key, upload_id, etags)
+
+    async def _parts_size(self, key: str, upload_id: str) -> int:
+        total, marker = 0, 0
+        while True:
+            answer = await self._call(
+                "list_parts", Key=key, UploadId=upload_id, PartNumberMarker=marker
+            )
+            total += sum(part["Size"] for part in answer.get("Parts", []))
+            if not answer.get("IsTruncated"):
+                return total
+            marker = answer["NextPartNumberMarker"]
+
+    async def _complete(self, key: str, upload_id: str, etags: dict[int, str]) -> None:
         parts = [{"PartNumber": number, "ETag": etags[number]} for number in sorted(etags)]
         await self._call(
             "complete_multipart_upload",
@@ -229,9 +259,15 @@ class ObjectStore:
             if upload_id is None:
                 upload_id = await self.start_parts(key, content_type)
             number = len(part_md5s) + 1
-            part_md5s.append(hashlib.md5(data).digest())
+            digest = hashlib.md5(data).digest()
+            part_md5s.append(digest)
             answer = await self._call(
-                "upload_part", Key=key, UploadId=upload_id, PartNumber=number, Body=data
+                "upload_part",
+                Key=key,
+                UploadId=upload_id,
+                PartNumber=number,
+                Body=data,
+                ContentMD5=base64.b64encode(digest).decode(),
             )
             etags[number] = answer["ETag"]
 
@@ -246,14 +282,17 @@ class ObjectStore:
                     del buffer[:PART_SIZE]
             if upload_id is None and len(buffer) <= PART_SIZE:
                 answer = await self._call(
-                    "put_object", Key=key, Body=bytes(buffer), ContentType=content_type
+                    "put_object",
+                    Key=key,
+                    Body=bytes(buffer),
+                    ContentType=content_type,
+                    ContentMD5=base64.b64encode(md5.digest()).decode(),
                 )
-                expected = md5.hexdigest()
+                etag_matches = answer["ETag"].strip('"') == md5.hexdigest()
             else:
                 await send_part(bytes(buffer))
-                await self.finish_parts(key, upload_id, etags)
-                answer = await self._call("head_object", Key=key)
-                expected = multipart_etag(part_md5s)
+                await self._complete(key, upload_id, etags)
+                etag_matches = None  # each part's MD5 was checked by R2 on arrival
         except BaseException:
             if upload_id is not None:
                 with anyio.CancelScope(shield=True):
@@ -266,7 +305,7 @@ class ObjectStore:
             size=size,
             sha256=sha256.hexdigest(),
             md5=md5.hexdigest(),
-            etag_matches=answer["ETag"].strip('"') == expected,
+            etag_matches=etag_matches,
         )
 
     async def chunks(self, key: str, chunk_size: int = 1024 * 1024) -> AsyncIterator[bytes]:
@@ -287,13 +326,6 @@ class ObjectStore:
             raise StorageError(_problem(error), f"{operation}: {error}") from error
         except BotoCoreError as error:
             raise StorageError(StorageProblem.UNAVAILABLE, f"{operation}: {error}") from error
-
-
-def multipart_etag(part_md5s: Iterable[bytes]) -> str:
-    """S3's ETag for an object sent in parts: the MD5 of the parts' MD5s, then
-    the number of parts."""
-    digests = list(part_md5s)
-    return f"{hashlib.md5(b''.join(digests)).hexdigest()}-{len(digests)}"
 
 
 def _problem(error: ClientError) -> StorageProblem:

@@ -2,6 +2,7 @@
 only from ids, signed links that bind what the browser may send, a copy that
 proves what it wrote, and R2's failures as storage problems."""
 
+import base64
 import hashlib
 import os
 import uuid
@@ -20,7 +21,6 @@ from backend.storage.objects import (
     DOWNLOAD_WINDOW_SECONDS,
     ObjectStore,
     R2Settings,
-    multipart_etag,
     thumbnail_key,
     version_key,
 )
@@ -119,8 +119,21 @@ async def test_a_large_file_goes_up_in_parts_through_their_links(store):
         answer = await http("PUT", store.part_link(KEY, upload_id, number), data=data)
         assert answer.ok
         etags[number] = answer.headers["ETag"]
-    await store.finish_parts(KEY, upload_id, etags)
+    await store.finish_parts(KEY, upload_id, etags, len(first) + len(last))
     assert await store.size_of(KEY) == len(first) + len(last)
+
+
+async def test_parts_adding_up_to_more_than_agreed_never_become_a_file(store):
+    """A part's link can't bind its size: the total is checked before joining."""
+    upload_id = await store.start_parts(KEY, "video/mp4")
+    etags = {}
+    for number, data in ((1, b"a" * (5 * 1024 * 1024)), (2, b"b" * 100)):
+        answer = await http("PUT", store.part_link(KEY, upload_id, number), data=data)
+        etags[number] = answer.headers["ETag"]
+    with pytest.raises(objects.SizeMismatch):
+        await store.finish_parts(KEY, upload_id, etags, 5 * 1024 * 1024)
+    assert await store.size_of(KEY) is None
+    assert not store._client.list_multipart_uploads(Bucket=BUCKET).get("Uploads")
 
 
 @pytest.mark.parametrize("number", [0, 10_001])
@@ -175,8 +188,16 @@ async def test_a_copy_reports_what_it_wrote(store):
 async def test_a_large_copy_goes_in_parts_and_still_proves_itself(store, monkeypatch):
     monkeypatch.setattr(objects, "PART_SIZE", 5 * 1024 * 1024)
     data = os.urandom(13 * 1024 * 1024)
+    sent = []
+    upload_part = store._client.upload_part
+    monkeypatch.setattr(
+        store._client, "upload_part", lambda **p: sent.append(p) or upload_part(**p)
+    )
     stored = await store.put(KEY, as_chunks(data), "video/mp4")
-    assert stored.etag_matches
+    assert stored.etag_matches is None  # R2's rule for these ETags isn't promised
+    assert len(sent) == 2
+    for part, piece in zip(sent, (data[: 5 * 1024 * 1024], data[5 * 1024 * 1024 :]), strict=True):
+        assert part["ContentMD5"] == base64.b64encode(hashlib.md5(piece).digest()).decode()
     assert stored.sha256 == hashlib.sha256(data).hexdigest()
     assert await read_all(store, KEY) == data
 
@@ -199,13 +220,6 @@ async def test_a_copy_that_fails_midway_leaves_no_upload_behind(store, monkeypat
     uploads = store._client.list_multipart_uploads(Bucket=BUCKET)
     assert not uploads.get("Uploads")
     assert await store.size_of(KEY) is None
-
-
-def test_the_etag_of_an_object_in_parts_is_s3s():
-    parts = [hashlib.md5(b"a").digest(), hashlib.md5(b"b").digest()]
-    expected = hashlib.md5(parts[0] + parts[1]).hexdigest() + "-2"
-    assert multipart_etag(parts) == expected
-    assert multipart_etag(parts[:1]) != hashlib.md5(b"a").hexdigest()  # not a plain MD5
 
 
 # -- failures ----------------------------------------------------------------------
