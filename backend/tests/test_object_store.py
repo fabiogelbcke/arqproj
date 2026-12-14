@@ -47,6 +47,7 @@ class FakeBucket:
         self.started: list[dict] = []
         self.calls: list[httpx2.Request] = []
         self.fail: dict[str, list[int]] = {}  # call kind -> statuses to answer first
+        self.keep_short = 0  # how many pieces to keep only half of
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
         self.calls.append(request)
@@ -88,17 +89,24 @@ class FakeBucket:
             return httpx2.Response(self.fail["piece"].pop(0))
         span = re.fullmatch(r"bytes (?:(\d+)-(\d+)|\*)/(\d+|\*)", request.headers["Content-Range"])
         first, _last, total = span.groups()
+        data = session["data"]
         if first is not None:
-            assert int(first) == len(session["data"]), "pieces must line up"
-            session["data"] += request.content
-        if total == "*":
-            return httpx2.Response(308)
-        assert int(total) == len(session["data"])
+            if int(first) != len(data):
+                return httpx2.Response(400, text="pieces must line up")
+            arrived = request.content
+            if self.keep_short:  # Cloud Storage may keep only part of a piece
+                arrived = arrived[: len(arrived) // 2]
+                self.keep_short -= 1
+                total = "*"  # not all of it: no finishing
+            session["data"] = data = data + arrived
+        if total == "*" or int(total) != len(data):
+            headers = {"Range": f"bytes=0-{len(data) - 1}"} if data else {}
+            return httpx2.Response(308, headers=headers)
         if session["name"] in self.objects and session.get("ifGenerationMatch") == "0":
             return httpx2.Response(412)
-        self.objects[session["name"]] = session["data"]
+        self.objects[session["name"]] = data
         del self.sessions[session_id]
-        return httpx2.Response(200, json=self._describe(session["data"]))
+        return httpx2.Response(200, json=self._describe(data))
 
     @staticmethod
     def _describe(data: bytes) -> dict:
@@ -392,12 +400,41 @@ async def test_a_copy_that_fails_midway_is_cancelled(store, bucket, monkeypatch)
     assert await store.size_of(KEY) is None
 
 
-async def test_a_refused_piece_cancels_the_copy(store, bucket):
-    bucket.fail["piece"] = [503]
+async def test_what_a_piece_left_behind_is_sent_again(store, bucket, monkeypatch):
+    """Cloud Storage may keep only part of a piece (its 308's `Range` says how
+    much): the rest goes again, so the copy still lines up."""
+    monkeypatch.setattr(objects, "CHUNK_SIZE", 256 * 1024)
+    bucket.keep_short = 2
+    data = os.urandom(600_000)
+    stored = await store.put(KEY, as_chunks(data), "video/mp4")
+    assert stored.md5_matches
+    assert await read_all(store, KEY) == data
+
+
+async def test_a_piece_that_fails_is_tried_again_from_what_arrived(store, bucket, monkeypatch):
+    monkeypatch.setattr(objects, "CHUNK_SIZE", 256 * 1024)
+    data = os.urandom(600_000)
+    bucket.fail["piece"] = [503, 429]
+    stored = await store.put(KEY, as_chunks(data), "video/mp4")
+    assert stored.md5_matches and await read_all(store, KEY) == data
+    asked = [c for c in bucket.calls if c.headers.get("Content-Range", "").startswith("bytes */")]
+    assert asked  # it asked the session how much it held before sending again
+
+
+async def test_a_piece_that_keeps_failing_cancels_the_copy(store, bucket):
+    bucket.fail["piece"] = [503] * (objects.RETRIES + 1)
     with pytest.raises(StorageError) as raised:
         await store.put(KEY, as_chunks(b"x"), "text/plain")
     assert raised.value.problem is StorageProblem.UNAVAILABLE
     assert not bucket.sessions
+
+
+async def test_a_piece_refused_for_good_is_not_tried_again(store, bucket):
+    bucket.fail["piece"] = [403, 503]
+    with pytest.raises(StorageError) as raised:
+        await store.put(KEY, as_chunks(b"x"), "text/plain")
+    assert raised.value.problem is StorageProblem.NO_ACCESS
+    assert bucket.fail["piece"] == [503]  # sent once, never again
 
 
 # -- failures ----------------------------------------------------------------------
