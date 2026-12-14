@@ -19,7 +19,7 @@ a new entry too.
 
 ---
 
-## 2026-12-14 — A50 (revising A04, A10, A11, A25, A31, A34, A46): project files move from Drive to Cloudflare R2
+## 2026-12-14 — A50 (revising A04, A10, A11, A25, A31, A34, A45, A46): project files move from Drive to Cloudflare R2
 
 **Was:** each office's files lived in its own Google Drive, and Drive was the
 file database: pages listed stage folders live (A10), versions, sections,
