@@ -313,7 +313,12 @@ async def test_the_database_says_where_the_office_keeps_its_files(db_session):
     work = await a_work(db_session, alinea)
     db_session.add_all([photo(alinea, work, 1, "foto"), video(alinea, work, 1, "filme")])
     await db_session.flush()
-    loaded = await load_office(db_session)
+    norte = await add_tenant(db_session, "norte", "Norte")  # never read with alinea's
+    await add_project(db_session, norte, name="Casa Norte", folder_id="n")
+    db_session.add(OfficeProfile(tenant_id=norte.id, display_name="Norte"))
+    db_session.add(Portfolio(tenant_id=norte.id, folder_id="norte-portfolio"))
+    await db_session.flush()
+    loaded = await load_office(db_session, alinea.id)  # as the owner: no row security
     (casa,) = loaded.projects
     assert (casa.folder_id, casa.cover_folder_id, casa.cover_file_id) == ("p", "capa", "cover")
     assert [(s.title, s.folder_id) for s in casa.stages] == [("Estudo", "s1")]
