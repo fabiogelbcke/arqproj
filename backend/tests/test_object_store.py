@@ -1,26 +1,29 @@
-"""Unio's own file store (A50), against moto's stand-in for S3/R2: keys made
-only from ids, signed links that bind what the browser may send, a copy that
-proves what it wrote, and R2's failures as storage problems."""
+"""Unio's own file store (A50), against a stand-in for Cloud Storage's JSON API:
+keys made only from ids, upload sessions bound to their object, links signed
+exactly as Google signs them, a copy that proves what it wrote and is cancelled
+when it fails, and Google's failures as storage problems."""
 
 import base64
 import hashlib
+import json
 import os
+import re
 import uuid
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlsplit
 
-import anyio
-import boto3
+import httpx2
 import pytest
-import requests
-from moto import mock_aws
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from backend.settings import Settings
 from backend.storage import objects
 from backend.storage.base import StorageError, StorageProblem
 from backend.storage.objects import (
     DOWNLOAD_WINDOW_SECONDS,
+    AlreadyWritten,
     ObjectStore,
-    R2Settings,
+    SigningIdentity,
+    google_signer,
     thumbnail_key,
     version_key,
 )
@@ -33,14 +36,93 @@ VERSION = uuid.UUID("22222222-2222-4222-8222-222222222222")
 KEY = version_key(TENANT, VERSION)
 
 
+class FakeBucket:
+    """Just enough of Cloud Storage's JSON API and resumable uploads: objects
+    are written once (`ifGenerationMatch=0`), an upload's pieces must line up,
+    and every call but a session's own needs a token."""
+
+    def __init__(self) -> None:
+        self.objects: dict[str, bytes] = {}
+        self.sessions: dict[str, dict] = {}
+        self.started: list[dict] = []
+        self.calls: list[httpx2.Request] = []
+        self.fail: dict[str, list[int]] = {}  # call kind -> statuses to answer first
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        self.calls.append(request)
+        url = urlsplit(str(request.url))
+        query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if "upload_id" in query:
+            return self._piece(request, query["upload_id"])
+        if request.headers.get("Authorization") != "Bearer token":
+            return httpx2.Response(401)
+        kind = "start" if url.path.startswith("/upload/") else "read"
+        if self.fail.get(kind):
+            return httpx2.Response(self.fail[kind].pop(0), text="Google says no")
+        bucket = url.path.split("/b/", 1)[1].split("/", 1)[0]
+        if bucket != BUCKET:
+            return httpx2.Response(404, json={"error": {"message": "No such bucket"}})
+        if kind == "start":
+            body = json.loads(request.content)
+            session = str(len(self.sessions) + 1)
+            self.sessions[session] = {"name": query["name"], "data": b"", **query}
+            self.started.append({**query, **dict(request.headers), "body": body})
+            location = f"https://storage.googleapis.com/upload/storage/v1/b/{bucket}/o?uploadType=resumable&upload_id={session}"
+            return httpx2.Response(200, headers={"Location": location})
+        name = unquote(url.path.split("/o/", 1)[1])
+        if name not in self.objects:
+            return httpx2.Response(404)
+        data = self.objects[name]
+        if query.get("alt") == "media":
+            return httpx2.Response(200, content=data)
+        return httpx2.Response(200, json=self._describe(data))
+
+    def _piece(self, request, session_id):
+        session = self.sessions.get(session_id)
+        if request.method == "DELETE":
+            self.sessions.pop(session_id, None)
+            return httpx2.Response(499)
+        if session is None:
+            return httpx2.Response(404)
+        if self.fail.get("piece"):
+            return httpx2.Response(self.fail["piece"].pop(0))
+        span = re.fullmatch(r"bytes (?:(\d+)-(\d+)|\*)/(\d+|\*)", request.headers["Content-Range"])
+        first, _last, total = span.groups()
+        if first is not None:
+            assert int(first) == len(session["data"]), "pieces must line up"
+            session["data"] += request.content
+        if total == "*":
+            return httpx2.Response(308)
+        assert int(total) == len(session["data"])
+        if session["name"] in self.objects and session.get("ifGenerationMatch") == "0":
+            return httpx2.Response(412)
+        self.objects[session["name"]] = session["data"]
+        del self.sessions[session_id]
+        return httpx2.Response(200, json=self._describe(session["data"]))
+
+    @staticmethod
+    def _describe(data: bytes) -> dict:
+        md5 = base64.b64encode(hashlib.md5(data).digest()).decode()
+        return {"size": str(len(data)), "md5Hash": md5}
+
+
+async def token() -> str:
+    return "token"
+
+
+async def no_wait(_seconds: float) -> None:
+    return None
+
+
 @pytest.fixture
-def store():
-    os.environ.setdefault("AWS_ACCESS_KEY_ID", "test")
-    os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "test")
-    with mock_aws():
-        client = boto3.client("s3", region_name="us-east-1", config=objects.CLIENT_CONFIG)
-        client.create_bucket(Bucket=BUCKET)
-        yield ObjectStore(client, BUCKET)
+def bucket():
+    return FakeBucket()
+
+
+@pytest.fixture
+async def store(bucket):
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(bucket)) as client:
+        yield ObjectStore(client, token, BUCKET, sleep=no_wait)
 
 
 async def as_chunks(data: bytes, size: int = 1024 * 1024):
@@ -50,17 +132,6 @@ async def as_chunks(data: bytes, size: int = 1024 * 1024):
 
 async def read_all(store, key) -> bytes:
     return b"".join([chunk async for chunk in store.chunks(key)])
-
-
-async def http(method, url, **values):
-    """A browser's request, off the event loop."""
-    return await anyio.to_thread.run_sync(
-        lambda: requests.request(method, url, timeout=5, **values)
-    )
-
-
-def query(url: str) -> dict[str, str]:
-    return {name: values[0] for name, values in parse_qs(urlparse(url).query).items()}
 
 
 # -- keys ----------------------------------------------------------------------------
@@ -91,106 +162,169 @@ def test_a_thumbnail_has_one_of_the_pages_sizes():
         thumbnail_key(TENANT, VERSION, 481)
 
 
-# -- links for the browser -----------------------------------------------------------
+# -- the browser's uploads -----------------------------------------------------------
 
 
-def test_an_upload_link_binds_the_size_and_type_agreed(store):
-    upload = store.upload_link(KEY, 1234, "application/pdf")
-    signed = query(upload.url)["X-Amz-SignedHeaders"].split(";")
-    assert {"content-length", "content-type"} <= set(signed)
-    assert query(upload.url)["X-Amz-Expires"] == str(objects.UPLOAD_SECONDS)
-    assert upload.headers == {"Content-Type": "application/pdf"}
+async def test_an_upload_session_is_for_one_new_object_of_the_agreed_size(store, bucket):
+    session = await store.start_upload(KEY, 1234, "application/pdf", "https://alinea.myunio.app")
+    started = bucket.started[0]
+    assert started["name"] == KEY and started["body"]["name"] == KEY
+    assert started["ifGenerationMatch"] == "0"  # never over an object already there
+    assert started["x-upload-content-length"] == "1234"
+    assert started["x-upload-content-type"] == "application/pdf"
+    assert started["origin"] == "https://alinea.myunio.app"  # or the browser is refused
+    assert "upload_id=" in session
 
 
-async def test_a_file_sent_through_its_upload_link_arrives(store):
-    data = b"%PDF-1.7 planta"
-    upload = store.upload_link(KEY, len(data), "application/pdf")
-    answer = await http("PUT", upload.url, data=data, headers=upload.headers)
-    assert answer.ok
-    assert await store.size_of(KEY) == len(data)
-    assert await read_all(store, KEY) == data
+async def test_a_file_sent_through_its_session_arrives(store, bucket):
+    """The browser's side: pieces to the session's address, no token needed."""
+    data = os.urandom(300_000)
+    session = await store.start_upload(KEY, len(data), "image/jpeg", "https://alinea.myunio.app")
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(bucket)) as browser:
+        first = 256 * 1024
+        resumed = await browser.put(
+            session, content=data[:first], headers={"Content-Range": f"bytes 0-{first - 1}/*"}
+        )
+        assert resumed.status_code == 308  # interrupted here, the browser picks up later
+        done = await browser.put(
+            session,
+            content=data[first:],
+            headers={"Content-Range": f"bytes {first}-{len(data) - 1}/{len(data)}"},
+        )
+        assert done.status_code == 200
+    found = await store.stat(KEY)
+    assert found.size == len(data) and found.md5 == hashlib.md5(data).hexdigest()
 
 
-async def test_a_large_file_goes_up_in_parts_through_their_links(store):
-    upload_id = await store.start_parts(KEY, "video/mp4")
-    first, last = b"a" * (5 * 1024 * 1024), b"b" * 100  # every part but the last 5 MiB
-    etags = {}
-    for number, data in ((1, first), (2, last)):
-        answer = await http("PUT", store.part_link(KEY, upload_id, number), data=data)
-        assert answer.ok
-        etags[number] = answer.headers["ETag"]
-    await store.finish_parts(KEY, upload_id, etags, len(first) + len(last))
-    assert await store.size_of(KEY) == len(first) + len(last)
-
-
-async def test_parts_adding_up_to_more_than_agreed_never_become_a_file(store):
-    """A part's link can't bind its size: the total is checked before joining."""
-    upload_id = await store.start_parts(KEY, "video/mp4")
-    etags = {}
-    for number, data in ((1, b"a" * (5 * 1024 * 1024)), (2, b"b" * 100)):
-        answer = await http("PUT", store.part_link(KEY, upload_id, number), data=data)
-        etags[number] = answer.headers["ETag"]
-    with pytest.raises(objects.SizeMismatch):
-        await store.finish_parts(KEY, upload_id, etags, 5 * 1024 * 1024)
-    assert await store.size_of(KEY) is None
-    assert not store._client.list_multipart_uploads(Bucket=BUCKET).get("Uploads")
-
-
-async def test_joining_only_some_parts_never_makes_a_shorter_file(store):
-    """The size is checked on the parts being joined, not on every part sent."""
-    upload_id = await store.start_parts(KEY, "video/mp4")
-    first, last = b"a" * (5 * 1024 * 1024), b"b" * 100
-    etags = {}
-    for number, data in ((1, first), (2, last)):
-        answer = await http("PUT", store.part_link(KEY, upload_id, number), data=data)
-        etags[number] = answer.headers["ETag"]
-    with pytest.raises(objects.SizeMismatch):
-        await store.finish_parts(KEY, upload_id, {1: etags[1]}, len(first) + len(last))
-    assert await store.size_of(KEY) is None
-
-
-async def test_a_part_claimed_with_another_etag_is_refused(store):
-    upload_id = await store.start_parts(KEY, "video/mp4")
-    data = b"a" * 100
-    await http("PUT", store.part_link(KEY, upload_id, 1), data=data)
-    with pytest.raises(objects.SizeMismatch):
-        await store.finish_parts(KEY, upload_id, {1: '"outra"'}, len(data))
-
-
-@pytest.mark.parametrize("number", [0, 10_001])
-def test_a_part_number_is_within_s3s_limits(store, number):
+@pytest.mark.parametrize("size", [-1, objects.MAX_FILE_SIZE + 1])
+async def test_no_session_past_the_size_limit(store, bucket, size):
     with pytest.raises(ValueError):
-        store.part_link(KEY, "upload", number)
+        await store.start_upload(KEY, size, "video/mp4", "https://alinea.myunio.app")
+    assert not bucket.started
 
 
-def test_a_download_link_names_the_file_and_lasts_minutes(store):
-    disposition = "attachment; filename=\"Planta.pdf\"; filename*=UTF-8''Planta.pdf"
-    link = query(store.download_link(KEY, disposition, now=0))
-    assert link["response-content-disposition"] == disposition
-    assert link["X-Amz-Expires"] == str(2 * DOWNLOAD_WINDOW_SECONDS)
+# -- links to read ------------------------------------------------------------------
+
+# A throwaway 1024-bit key, only for this test, kept as its two primes. The link
+# below is what Google's own library (google-cloud-storage 2.19.0,
+# `generate_signed_url_v4`) made with it for the same object, name and moment.
+P = int(
+    "f192fa6af49a04ef836efac9d1419a3a01fed208d1d8a4ec1d6de75a32c5bb30f3be63788625cd73ab9fee59"
+    "040052076ddaf068e0aa2f597e0a961994b01bbb",
+    16,
+)
+Q = int(
+    "e5da9260e8a8653d788b63338883e99c0896ddbf7b8fa6587d82e4ec83a8d1a3a3ff5a056822b52576b9bc3d"
+    "a9a2b3ce2a32e5cd807283285621611351cc2ccb",
+    16,
+)
+GOOGLES_LINK = (
+    "https://storage.googleapis.com/unio-test/t/11111111-1111-4111-8111-111111111111/v/22"
+    "222222-2222-4222-8222-222222222222?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credenti"
+    "al=signer%40example.iam.gserviceaccount.com%2F19790705%2Fauto%2Fstorage%2Fgoog4_requ"
+    "est&X-Goog-Date=19790705T052000Z&X-Goog-Expires=600&X-Goog-SignedHeaders=host&respon"
+    "se-content-disposition=attachment%3B%20filename%3D%22Planta%20T%C3%A9rreo.pdf%22%3B%"
+    "20filename%2A%3DUTF-8%27%27Planta%2520T%25C3%25A9rreo.pdf&X-Goog-Signature=b02764b67"
+    "c40129e41d892da0460788d88a959fbe5bc2114fc318486a6b6e56a42a0f591019f4bcfe716dcfe899d2"
+    "41e5ea0bfb2f56605280103a0626077be25931dde4226693b6495b9b3ba6439751875035c107d2bcf755"
+    "ac2c948d83e7f48fa9d15cee1958e6c471a6505e04ad323cfc8eeaa0d95fcc7797c81913ab0d66c"
+)
 
 
-def test_a_download_link_is_the_same_within_a_window(store, monkeypatch):
-    """So a page loaded again reuses the thumbnails the browser already has."""
+def _test_key():
+    e, n = 65537, P * Q
+    d = pow(e, -1, (P - 1) * (Q - 1))
+    numbers = rsa.RSAPrivateNumbers(
+        P,
+        Q,
+        d,
+        rsa.rsa_crt_dmp1(d, P),
+        rsa.rsa_crt_dmq1(d, Q),
+        rsa.rsa_crt_iqmp(P, Q),
+        rsa.RSAPublicNumbers(e, n),
+    )
+    return numbers.private_key()
+
+
+def _signer(email="signer@example.iam.gserviceaccount.com", signed=None):
+    key = _test_key()
+
+    async def sign(payload: bytes) -> bytes:
+        if signed is not None:
+            signed.append(payload)
+        return key.sign(payload, padding.PKCS1v15(), hashes.SHA256())
+
+    return SigningIdentity(email, sign)
+
+
+def _signing_store(signed=None):
+    return ObjectStore(None, token, BUCKET, signer=_signer(signed=signed))
+
+
+async def test_a_download_link_is_signed_exactly_as_google_signs_it():
+    disposition = (
+        "attachment; filename=\"Planta T\u00e9rreo.pdf\"; filename*=UTF-8''Planta%20T%C3%A9rreo.pdf"
+    )
+    link = await _signing_store().download_link(KEY, disposition, now=1_000_000 * 300 + 7)
+    assert link == GOOGLES_LINK
+
+
+async def test_a_download_link_is_the_same_within_a_window():
+    """So a page loaded again reuses what the browser has, and Google isn't
+    asked to sign again."""
     signed = []
-    sign = store._sign
-    monkeypatch.setattr(store, "_sign", lambda *a: signed.append(a) or sign(*a))
+    store = _signing_store(signed)
     start = 1_000 * DOWNLOAD_WINDOW_SECONDS
-    first = store.download_link(KEY, "inline", now=start)
-    assert store.download_link(KEY, "inline", now=start + DOWNLOAD_WINDOW_SECONDS - 1) == first
+    first = await store.download_link(KEY, "inline", now=start)
+    assert (
+        await store.download_link(KEY, "inline", now=start + DOWNLOAD_WINDOW_SECONDS - 1) == first
+    )
     assert len(signed) == 1
-    store.download_link(KEY, "attachment", now=start)  # another name: its own link
-    store.download_link(KEY, "inline", now=start + DOWNLOAD_WINDOW_SECONDS)  # the next window
+    await store.download_link(KEY, "attachment", now=start)  # another name: its own link
+    await store.download_link(KEY, "inline", now=start + DOWNLOAD_WINDOW_SECONDS)  # next window
     assert len(signed) == 3
 
 
-async def test_a_download_link_fetches_the_file_under_its_name(store):
-    data = b"planta"
-    await store.put(KEY, as_chunks(data), "application/pdf")
-    disposition = 'attachment; filename="Planta.pdf"'
-    answer = await http("GET", store.download_link(KEY, disposition))
-    assert answer.content == data
-    assert answer.headers["Content-Disposition"] == disposition
+async def test_a_download_link_lasts_a_window_past_its_own():
+    link = await _signing_store().download_link(KEY, "inline", now=0)
+    query = {k: v[0] for k, v in parse_qs(urlsplit(link).query).items()}
+    assert query["X-Goog-Expires"] == str(2 * DOWNLOAD_WINDOW_SECONDS)
+
+
+async def test_without_a_service_account_no_link_is_signed(store):
+    with pytest.raises(StorageError) as raised:
+        await store.download_link(KEY, "inline")
+    assert raised.value.problem is StorageProblem.NO_ACCESS
+
+
+async def test_googles_signing_api_signs_as_the_account_itself():
+    sent = []
+
+    def iam(request):
+        sent.append(request)
+        return httpx2.Response(
+            200, json={"keyId": "k", "signedBlob": base64.b64encode(b"sig").decode()}
+        )
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(iam)) as client:
+        sign = google_signer(client, token, "portal-staging@arq-proj.iam.gserviceaccount.com")
+        assert await sign(b"to sign") == b"sig"
+    assert sent[0].url.path == (
+        "/v1/projects/-/serviceAccounts/portal-staging@arq-proj.iam.gserviceaccount.com:signBlob"
+    )
+    assert json.loads(sent[0].content) == {"payload": base64.b64encode(b"to sign").decode()}
+    assert sent[0].headers["Authorization"] == "Bearer token"
+
+
+async def test_a_refused_signature_is_no_access():
+    async with httpx2.AsyncClient(
+        transport=httpx2.MockTransport(lambda _r: httpx2.Response(403, text="denied"))
+    ) as client:
+        sign = google_signer(client, token, "portal-staging@arq-proj.iam.gserviceaccount.com")
+        with pytest.raises(StorageError) as raised:
+            await sign(b"x")
+    assert raised.value.problem is StorageProblem.NO_ACCESS
+    assert str(raised.value) == "no_access"  # Google's words stay in the detail
 
 
 # -- the server's own writes ---------------------------------------------------------
@@ -202,51 +336,75 @@ async def test_a_copy_reports_what_it_wrote(store):
     assert stored.size == len(data)
     assert stored.sha256 == hashlib.sha256(data).hexdigest()
     assert stored.md5 == hashlib.md5(data).hexdigest()  # what Drive's checksum is
-    assert stored.etag_matches
+    assert stored.md5_matches
     assert await read_all(store, KEY) == data
 
 
-async def test_a_large_copy_goes_in_parts_and_still_proves_itself(store, monkeypatch):
-    monkeypatch.setattr(objects, "PART_SIZE", 5 * 1024 * 1024)
-    data = os.urandom(13 * 1024 * 1024)
-    sent = []
-    upload_part = store._client.upload_part
-    monkeypatch.setattr(
-        store._client, "upload_part", lambda **p: sent.append(p) or upload_part(**p)
-    )
-    stored = await store.put(KEY, as_chunks(data), "video/mp4")
-    assert stored.etag_matches is None  # R2's rule for these ETags isn't promised
-    assert len(sent) == 2
-    for part, piece in zip(sent, (data[: 5 * 1024 * 1024], data[5 * 1024 * 1024 :]), strict=True):
-        assert part["ContentMD5"] == base64.b64encode(hashlib.md5(piece).digest()).decode()
-    assert stored.sha256 == hashlib.sha256(data).hexdigest()
+async def test_a_large_copy_goes_in_pieces_and_still_proves_itself(store, bucket, monkeypatch):
+    monkeypatch.setattr(objects, "CHUNK_SIZE", 256 * 1024)
+    data = os.urandom(700_000)  # two whole pieces and a short last one
+    stored = await store.put(KEY, as_chunks(data, 100_000), "video/mp4")
+    pieces = [c for c in bucket.calls if "upload_id" in str(c.url)]
+    assert [c.headers["Content-Range"] for c in pieces] == [
+        "bytes 0-262143/*",
+        "bytes 262144-524287/*",
+        "bytes 524288-699999/700000",
+    ]
+    assert stored.md5_matches and stored.sha256 == hashlib.sha256(data).hexdigest()
     assert await read_all(store, KEY) == data
+
+
+async def test_a_copy_ending_on_a_piece_boundary_finishes_with_the_total(
+    store, bucket, monkeypatch
+):
+    monkeypatch.setattr(objects, "CHUNK_SIZE", 256 * 1024)
+    data = os.urandom(512 * 1024)
+    await store.put(KEY, as_chunks(data), "video/mp4")
+    pieces = [c for c in bucket.calls if "upload_id" in str(c.url)]
+    assert pieces[-1].headers["Content-Range"] == f"bytes */{len(data)}"
+    assert await store.size_of(KEY) == len(data)
 
 
 async def test_an_empty_file_is_copied(store):
     stored = await store.put(KEY, as_chunks(b""), "text/plain")
-    assert stored.size == 0 and stored.etag_matches
+    assert stored.size == 0 and stored.md5_matches
     assert await store.size_of(KEY) == 0
 
 
-async def test_a_copy_that_fails_midway_leaves_no_upload_behind(store, monkeypatch):
-    monkeypatch.setattr(objects, "PART_SIZE", 5 * 1024 * 1024)
+async def test_a_key_is_never_written_twice(store):
+    await store.put(KEY, as_chunks(b"primeira"), "text/plain")
+    with pytest.raises(AlreadyWritten):
+        await store.put(KEY, as_chunks(b"segunda"), "text/plain")
+    assert await read_all(store, KEY) == b"primeira"
+
+
+async def test_a_copy_that_fails_midway_is_cancelled(store, bucket, monkeypatch):
+    monkeypatch.setattr(objects, "CHUNK_SIZE", 256 * 1024)
 
     async def broken():
-        yield os.urandom(11 * 1024 * 1024)  # one part sent
+        yield os.urandom(300 * 1024)  # one piece sent
         raise ConnectionError("Drive went away")
 
     with pytest.raises(ConnectionError):
         await store.put(KEY, broken(), "video/mp4")
-    uploads = store._client.list_multipart_uploads(Bucket=BUCKET)
-    assert not uploads.get("Uploads")
+    assert bucket.calls[-1].method == "DELETE"
+    assert not bucket.sessions
     assert await store.size_of(KEY) is None
+
+
+async def test_a_refused_piece_cancels_the_copy(store, bucket):
+    bucket.fail["piece"] = [503]
+    with pytest.raises(StorageError) as raised:
+        await store.put(KEY, as_chunks(b"x"), "text/plain")
+    assert raised.value.problem is StorageProblem.UNAVAILABLE
+    assert not bucket.sessions
 
 
 # -- failures ----------------------------------------------------------------------
 
 
 async def test_a_missing_object_has_no_size(store):
+    assert await store.stat(KEY) is None
     assert await store.size_of(KEY) is None
 
 
@@ -254,29 +412,26 @@ async def test_reading_a_missing_object_is_not_found(store):
     with pytest.raises(StorageError) as raised:
         await read_all(store, KEY)
     assert raised.value.problem is StorageProblem.NOT_FOUND
-    assert str(raised.value) == "not_found"  # R2's words stay in the detail
 
 
-async def test_another_bucket_is_out_of_reach(store):
-    elsewhere = ObjectStore(store._client, "outro-bucket")
-    with pytest.raises(StorageError) as raised:
-        await elsewhere.put(KEY, as_chunks(b"x"), "text/plain")
+async def test_another_bucket_is_out_of_reach(bucket):
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(bucket)) as client:
+        elsewhere = ObjectStore(client, token, "outro-bucket", sleep=no_wait)
+        with pytest.raises(StorageError) as raised:
+            await elsewhere.put(KEY, as_chunks(b"x"), "text/plain")
     assert raised.value.problem is StorageProblem.NOT_FOUND
 
 
-# -- configuration -----------------------------------------------------------------
+async def test_a_throttled_call_is_tried_again(store, bucket):
+    bucket.fail["read"] = [429, 503]
+    await store.put(KEY, as_chunks(b"planta"), "application/pdf")
+    assert await store.size_of(KEY) == 6
 
 
-def test_no_bucket_is_used_until_every_setting_is_there():
-    assert R2Settings.from_settings(Settings(r2_account_id="a", r2_bucket="b")) is None
-    full = Settings(
-        r2_account_id="conta", r2_access_key_id="id", r2_secret_access_key="s", r2_bucket="b"
-    )
-    assert R2Settings.from_settings(full) == R2Settings("conta", "id", "s", "b")
-
-
-def test_the_r2_client_signs_for_the_accounts_endpoint():
-    store = ObjectStore.for_r2(R2Settings("conta", "id", "segredo", "unio-producao"))
-    link = urlparse(store.upload_link(KEY, 10, "application/pdf").url)
-    assert link.netloc == "conta.r2.cloudflarestorage.com"
-    assert link.path == f"/unio-producao/{KEY}"
+async def test_access_refused_is_not_tried_again(store, bucket):
+    bucket.fail["read"] = [403, 403]
+    with pytest.raises(StorageError) as raised:
+        await store.stat(KEY)
+    assert raised.value.problem is StorageProblem.NO_ACCESS
+    assert bucket.fail["read"] == [403]  # asked once
+    assert str(raised.value) == "no_access"  # Google's words stay in the detail

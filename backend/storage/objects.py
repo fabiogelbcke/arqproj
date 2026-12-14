@@ -1,45 +1,62 @@
-"""Unio's own file store: one private Cloudflare R2 bucket per environment (A50).
+"""Unio's own file store: one private Google Cloud Storage bucket per environment (A50).
 
 Each version of a file is one object, keyed by the tenant and the version's id
 only (`t/<tenant id>/v/<version id>`): never by a name or a path a browser sent,
 so nothing a visitor types can reach another tenant's objects, and renaming or
-moving a file touches no bytes. The bucket is never public. Browsers send and
-fetch bytes straight to and from R2 through short-lived signed links, made only
-after the app's usual checks; nothing here checks access.
+moving a file touches no bytes. The bucket is never public. Browsers send bytes
+to it through upload sessions the app starts, and fetch them through short-lived
+signed links, both made only after the app's usual checks; nothing here checks
+access.
 
-R2 speaks S3's protocol, so this uses boto3 (blocking calls run in a thread).
-Failures are a `StorageError`; R2's own words stay in `detail`, for the log.
+No keys: the app calls Cloud Storage's JSON API as its own Google identity (on
+Cloud Run, the service's account; on a laptop, application default
+credentials), and signs links through Google's signing API as that identity.
+The identity may create and read objects but not delete or overwrite them, so
+every key is written once (plan section 15). Only this module names the
+provider: keys, tables and `file_store` don't.
+
+Failures are a `StorageError`; Google's own words stay in `detail`, for the log.
 """
 
 from __future__ import annotations
 
 import base64
 import hashlib
+import logging
+import random
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from urllib.parse import quote, urlsplit
 
 import anyio
-import boto3
-from botocore.config import Config
-from botocore.exceptions import BotoCoreError, ClientError
+import httpx2
 
 from backend.storage.base import StorageError, StorageProblem
 
+log = logging.getLogger(__name__)
+
+API = "https://storage.googleapis.com"
+SIGN_API = "https://iamcredentials.googleapis.com/v1"
+# Cloud Storage and the signing API; on Cloud Run the service's token has it.
+SCOPES = ["https://www.googleapis.com/auth/cloud-platform"]
 # Thumbnails' long side in pixels; what the page asks for (plan section 15).
 THUMBNAIL_SIZES = (480, 960, 2000)
-# An upload link: long enough to start sending a part, short enough not to matter
-# if it leaks (the request was checked when it was made).
-UPLOAD_SECONDS = 10 * 60
+# At most 500 MB a file (plan section 15).
+MAX_FILE_SIZE = 500 * 1000 * 1000
 # Download links are signed for fixed windows, so a page asking again within one
 # gets the same link and the browser reuses what it already has; each stays
 # valid a whole window after its own ends.
 DOWNLOAD_WINDOW_SECONDS = 5 * 60
-# S3's rules for uploads in parts: every part but the last at least 5 MiB, at most
-# 10,000 parts. 16 MiB parts reach 156 GiB, far past the 500 MB a file.
-PART_SIZE = 16 * 1024 * 1024
-MAX_PARTS = 10_000
+# The server's own copies go up in pieces of this size; Cloud Storage wants a
+# multiple of 256 KiB for every piece but the last.
+CHUNK_SIZE = 8 * 1024 * 1024
+RETRIES = 3
+
+TokenSource = Callable[[], Awaitable[str]]
+Signer = Callable[[bytes], Awaitable[bytes]]
 
 
 def version_key(tenant_id: uuid.UUID, version_id: uuid.UUID) -> str:
@@ -62,297 +79,343 @@ def _require_ids(*ids: object) -> None:
             raise TypeError("an object key is made from ids the server holds, never from text")
 
 
-CLIENT_CONFIG = Config(
-    signature_version="s3v4",
-    s3={"addressing_style": "path"},
-    # Only the checksums a call requires: R2 doesn't take every checksum newer
-    # clients add by default.
-    request_checksum_calculation="when_required",
-    response_checksum_validation="when_required",
-    retries={"max_attempts": 4, "mode": "standard"},
-)
-
-
 @dataclass(frozen=True)
-class SignedUpload:
-    """Where the browser sends the bytes, and the headers it must send with them
-    (they are part of the signature)."""
+class StoredObject:
+    """An object as Cloud Storage describes it. Every object here is written in
+    one upload, never composed from parts, so Cloud Storage records its MD5."""
 
-    url: str
-    headers: dict[str, str]
+    size: int
+    md5: str | None  # hex, as Drive gives it
 
 
 @dataclass(frozen=True)
 class Stored:
-    """What was written: its size and fingerprint, computed from the bytes as they
-    went through. Every piece is sent with its MD5, which R2 checks on arrival
-    and refuses on a mismatch. A single upload's ETag is also compared with the
-    bytes (the plan's check); an object sent in parts has an ETag whose rule R2
-    doesn't promise, so that check is None there."""
+    """What the server's own copy wrote: its size and fingerprints, computed
+    from the bytes as they went through, and whether the MD5 Cloud Storage
+    computed for the object it made matches them."""
 
     size: int
     sha256: str
-    md5: str  # of the whole object, to compare with Drive's
-    etag_matches: bool | None
+    md5: str  # hex, to compare with Drive's
+    md5_matches: bool
 
 
-class SizeMismatch(Exception):
-    """An upload in parts doesn't add up to the size the app agreed to."""
+class AlreadyWritten(Exception):
+    """An object already sits at the key. Keys are written once: the caller
+    writes under a new version id instead."""
+
+
+class Identity:
+    """The server's own Google identity: access tokens, refreshed when due, and
+    the account's email, which signing needs."""
+
+    def __init__(self) -> None:
+        self._credentials = None
+        self._lock = anyio.Lock()
+
+    async def token(self) -> str:
+        async with self._lock:
+            if self._credentials is None or not self._credentials.valid:
+                await anyio.to_thread.run_sync(self._refresh)
+            return self._credentials.token
+
+    async def email(self) -> str | None:
+        """The service account's email, or None for a person's own credentials
+        (a laptop's), which can't sign."""
+        await self.token()
+        email = getattr(self._credentials, "service_account_email", None)
+        return email if email and email != "default" else None
+
+    def _refresh(self) -> None:
+        import google.auth
+        from google.auth.transport.requests import Request
+
+        if self._credentials is None:
+            self._credentials, _ = google.auth.default(scopes=SCOPES)
+        self._credentials.refresh(Request())
 
 
 @dataclass(frozen=True)
-class R2Settings:
-    account_id: str
-    access_key_id: str
-    secret_access_key: str
-    bucket: str
+class SigningIdentity:
+    """Who signs links: the account's email goes in the link, and `sign` returns
+    an RSA-SHA256 signature made with that account's key."""
 
-    @classmethod
-    def from_settings(cls, settings) -> R2Settings | None:
-        """The environment's bucket, or None where none is configured (locally,
-        and until the bucket exists)."""
-        values = (
-            settings.r2_account_id,
-            settings.r2_access_key_id,
-            settings.r2_secret_access_key,
-            settings.r2_bucket,
-        )
-        if not all(values):
-            return None
-        return cls(*values)
+    email: str
+    sign: Signer
+
+
+def google_signer(client: httpx2.AsyncClient, token: TokenSource, email: str) -> Signer:
+    """Signs through Google's signing API (`signBlob`) as the account itself: the
+    app holds no private key. The account needs Token Creator on itself."""
+
+    async def sign(payload: bytes) -> bytes:
+        try:
+            response = await client.post(
+                f"{SIGN_API}/projects/-/serviceAccounts/{email}:signBlob",
+                json={"payload": base64.b64encode(payload).decode()},
+                headers={"Authorization": f"Bearer {await token()}"},
+            )
+        except httpx2.TransportError as error:
+            raise StorageError(StorageProblem.UNAVAILABLE, f"signBlob: {error!r}") from error
+        if response.status_code >= 400:
+            problem, _retry = _classify(response.status_code)
+            raise StorageError(problem, f"signBlob {response.status_code}: {response.text[:300]}")
+        return base64.b64decode(response.json()["signedBlob"])
+
+    return sign
 
 
 class ObjectStore:
-    """The bucket of one environment."""
-
-    def __init__(self, client, bucket: str) -> None:
+    def __init__(
+        self,
+        client: httpx2.AsyncClient,
+        token: TokenSource,
+        bucket: str,
+        *,
+        signer: SigningIdentity | None = None,
+        api: str = API,
+        sleep: Callable[[float], Awaitable[None]] = anyio.sleep,
+    ) -> None:
         self._client = client
+        self._token = token
         self._bucket = bucket
-        self._download_links: dict[tuple[str, str, int], str] = {}
+        self._signer = signer
+        self._api = api
+        self._sleep = sleep
+        self._links: dict[tuple[str, str, int], str] = {}
 
     @classmethod
-    def for_r2(cls, settings: R2Settings) -> ObjectStore:
-        client = boto3.client(
-            "s3",
-            endpoint_url=f"https://{settings.account_id}.r2.cloudflarestorage.com",
-            aws_access_key_id=settings.access_key_id,
-            aws_secret_access_key=settings.secret_access_key,
-            region_name="auto",
-            config=CLIENT_CONFIG,
+    async def for_bucket(cls, client: httpx2.AsyncClient, bucket: str) -> ObjectStore:
+        """The environment's bucket, as the server's own identity. Links are
+        signed only where that identity is a service account (Cloud Run)."""
+        identity = Identity()
+        email = await identity.email()
+        signer = (
+            SigningIdentity(email, google_signer(client, identity.token, email)) if email else None
         )
-        return cls(client, settings.bucket)
+        return cls(client, identity.token, bucket, signer=signer)
 
-    # -- links for the browser -----------------------------------------------------
+    # -- the browser's uploads ----------------------------------------------------
 
-    def upload_link(self, key: str, size: int, content_type: str) -> SignedUpload:
-        """One PUT of the whole file. Its size and type are signed, so R2 refuses
-        other bytes than the app agreed to."""
-        url = self._sign(
-            "put_object",
-            {"Key": key, "ContentLength": size, "ContentType": content_type},
-            UPLOAD_SECONDS,
+    async def start_upload(self, key: str, size: int, content_type: str, origin: str) -> str:
+        """A resumable upload session for one object of `size` bytes, for the
+        browser to send to. Its address is the credential: it writes only this
+        object, for a week. Started with the page's origin, which Cloud Storage
+        requires before a browser may send to it. The app checks the object's
+        size and MD5 once the browser says it's done."""
+        if not 0 <= size <= MAX_FILE_SIZE:
+            raise ValueError(f"a file of {size} bytes")
+        return await self._start_session(key, content_type, size=size, origin=origin)
+
+    async def _start_session(
+        self, key: str, content_type: str, *, size: int | None = None, origin: str | None = None
+    ) -> str:
+        headers = {"X-Upload-Content-Type": content_type}
+        if size is not None:
+            headers["X-Upload-Content-Length"] = str(size)
+        if origin is not None:
+            headers["Origin"] = origin
+        response = await self._send(
+            "POST",
+            f"{self._api}/upload/storage/v1/b/{self._bucket}/o",
+            # Never over an object already there: keys are written once.
+            params={"uploadType": "resumable", "name": key, "ifGenerationMatch": "0"},
+            headers=headers,
+            json={"name": key, "contentType": content_type},
         )
-        return SignedUpload(url, {"Content-Type": content_type})
+        return response.headers["Location"]
 
-    async def start_parts(self, key: str, content_type: str) -> str:
-        """Begins an upload in parts (a large file): returns its id. Each part is
-        then sent through its own link, so an interrupted upload resumes from
-        the parts already sent."""
-        answer = await self._call("create_multipart_upload", Key=key, ContentType=content_type)
-        return answer["UploadId"]
+    # -- links to read -----------------------------------------------------------
 
-    def part_link(self, key: str, upload_id: str, number: int) -> str:
-        if not 1 <= number <= MAX_PARTS:
-            raise ValueError("a part's number is from 1 to 10000")
-        return self._sign(
-            "upload_part",
-            {"Key": key, "UploadId": upload_id, "PartNumber": number},
-            UPLOAD_SECONDS,
-        )
-
-    async def finish_parts(
-        self, key: str, upload_id: str, etags: dict[int, str], size: int
-    ) -> None:
-        """Joins the parts, given each part's number and the ETag R2 answered it
-        with, into the object, only if exactly those parts, as R2 holds them, add
-        up to the size agreed when the upload began (each part's link can't bind
-        its own size). Otherwise the upload is abandoned and `SizeMismatch`
-        raised, so no object larger or smaller than agreed ever exists (deletes
-        are blocked, A50)."""
-        held = await self._parts(key, upload_id)
-        joined = {number: held.get(number) for number in etags}
-        fits = all(
-            part is not None and part[1] == _etag(etags[number]) for number, part in joined.items()
-        )
-        sent = sum(part[0] for part in joined.values()) if fits else None
-        if sent != size:
-            await self.abandon_parts(key, upload_id)
-            raise SizeMismatch(f"{key}: parts joining to {sent} bytes, {size} agreed")
-        await self._complete(key, upload_id, etags)
-
-    async def _parts(self, key: str, upload_id: str) -> dict[int, tuple[int, str]]:
-        """R2's record of the parts received: number → (size, ETag)."""
-        parts, marker = {}, 0
-        while True:
-            answer = await self._call(
-                "list_parts", Key=key, UploadId=upload_id, PartNumberMarker=marker
-            )
-            for part in answer.get("Parts", []):
-                parts[part["PartNumber"]] = (part["Size"], _etag(part["ETag"]))
-            if not answer.get("IsTruncated"):
-                return parts
-            marker = answer["NextPartNumberMarker"]
-
-    async def _complete(self, key: str, upload_id: str, etags: dict[int, str]) -> None:
-        parts = [{"PartNumber": number, "ETag": etags[number]} for number in sorted(etags)]
-        await self._call(
-            "complete_multipart_upload",
-            Key=key,
-            UploadId=upload_id,
-            MultipartUpload={"Parts": parts},
-        )
-
-    async def abandon_parts(self, key: str, upload_id: str) -> None:
-        await self._call("abort_multipart_upload", Key=key, UploadId=upload_id)
-
-    def download_link(self, key: str, disposition: str, now: float | None = None) -> str:
-        """A GET link to the object, with the name and the way the browser should
-        open it (`Content-Disposition`, made by the caller). The same within a
-        window, so the browser's cache works."""
-        window = int((now if now is not None else time.time()) // DOWNLOAD_WINDOW_SECONDS)
-        cache_key = (key, disposition, window)
-        link = self._download_links.get(cache_key)
+    async def download_link(self, key: str, disposition: str, now: float | None = None) -> str:
+        """A signed GET link to one object, naming the download (`disposition`:
+        keys carry no name). The same within a window, so the browser reuses
+        what it already fetched and Google isn't asked to sign again."""
+        if self._signer is None:
+            raise StorageError(StorageProblem.NO_ACCESS, "no service account to sign links with")
+        now = time.time() if now is None else now
+        window = int(now // DOWNLOAD_WINDOW_SECONDS)
+        link = self._links.get((key, disposition, window))
         if link is None:
-            if len(self._download_links) > 10_000:
-                self._download_links = {
-                    k: v for k, v in self._download_links.items() if k[2] >= window
-                }
-            link = self._sign(
-                "get_object",
-                {"Key": key, "ResponseContentDisposition": disposition},
-                2 * DOWNLOAD_WINDOW_SECONDS,
-            )
-            self._download_links[cache_key] = link
+            link = await self._sign(key, disposition, window * DOWNLOAD_WINDOW_SECONDS)
+            # Only this window's links are worth keeping.
+            self._links = {k: v for k, v in self._links.items() if k[2] == window}
+            self._links[(key, disposition, window)] = link
         return link
 
-    def _sign(self, operation: str, params: dict, seconds: int) -> str:
-        return self._client.generate_presigned_url(
-            operation, Params={"Bucket": self._bucket, **params}, ExpiresIn=seconds
+    async def _sign(self, key: str, disposition: str, start: int) -> str:
+        """Cloud Storage's V4 signed URL, signed as the service account."""
+        moment = datetime.fromtimestamp(start, UTC)
+        stamp, day = moment.strftime("%Y%m%dT%H%M%SZ"), moment.strftime("%Y%m%d")
+        scope = f"{day}/auto/storage/goog4_request"
+        path = f"/{self._bucket}/{quote(key, safe='/')}"
+        query = {
+            "X-Goog-Algorithm": "GOOG4-RSA-SHA256",
+            "X-Goog-Credential": f"{self._signer.email}/{scope}",
+            "X-Goog-Date": stamp,
+            "X-Goog-Expires": str(2 * DOWNLOAD_WINDOW_SECONDS),
+            "X-Goog-SignedHeaders": "host",
+            "response-content-disposition": disposition,
+        }
+        canonical_query = "&".join(
+            f"{_encode(name)}={_encode(value)}" for name, value in sorted(query.items())
         )
+        host = urlsplit(self._api).netloc
+        request = "\n".join(
+            ["GET", path, canonical_query, f"host:{host}", "", "host", "UNSIGNED-PAYLOAD"]
+        )
+        digest = hashlib.sha256(request.encode()).hexdigest()
+        to_sign = "\n".join(["GOOG4-RSA-SHA256", stamp, scope, digest])
+        signature = (await self._signer.sign(to_sign.encode())).hex()
+        return f"{self._api}{path}?{canonical_query}&X-Goog-Signature={signature}"
 
-    # -- the server's own reads and writes -----------------------------------------
+    # -- the server's own reads and writes ---------------------------------------
 
-    async def size_of(self, key: str) -> int | None:
-        """The object's size, or None if there is none (an upload never finished)."""
-        found = await self.head(key)
-        return None if found is None else found[0]
-
-    async def head(self, key: str) -> tuple[int, str] | None:
-        """The object's size and ETag (an MD5 of its bytes when sent in one piece),
-        or None if there is none."""
+    async def stat(self, key: str) -> StoredObject | None:
+        """The object's size and MD5, or None where nothing was written."""
         try:
-            answer = await self._call("head_object", Key=key)
+            response = await self._send(
+                "GET", self._object_url(key), params={"fields": "size,md5Hash"}
+            )
         except StorageError as error:
             if error.problem is StorageProblem.NOT_FOUND:
                 return None
             raise
-        return answer["ContentLength"], _etag(answer["ETag"])
+        body = response.json()
+        md5 = body.get("md5Hash")
+        return StoredObject(int(body["size"]), base64.b64decode(md5).hex() if md5 else None)
+
+    async def size_of(self, key: str) -> int | None:
+        found = await self.stat(key)
+        return None if found is None else found.size
 
     async def put(self, key: str, chunks: AsyncIterator[bytes], content_type: str) -> Stored:
-        """Writes the object from chunks as they come, holding at most two parts
-        (32 MiB) in memory: what the migration copies from Drive, and thumbnails."""
-        sha256, md5 = hashlib.sha256(), hashlib.md5()  # md5: Drive's and S3's checksum
-        part_md5s: list[bytes] = []
-        etags: dict[int, str] = {}
-        upload_id: str | None = None
-        buffer = bytearray()
-        size = 0
-
-        async def send_part(data: bytes) -> None:
-            nonlocal upload_id
-            if upload_id is None:
-                upload_id = await self.start_parts(key, content_type)
-            number = len(part_md5s) + 1
-            digest = hashlib.md5(data).digest()
-            part_md5s.append(digest)
-            answer = await self._call(
-                "upload_part",
-                Key=key,
-                UploadId=upload_id,
-                PartNumber=number,
-                Body=data,
-                ContentMD5=base64.b64encode(digest).decode(),
-            )
-            etags[number] = answer["ETag"]
-
+        """Copy a stream into one new object, in one resumable upload, without
+        holding the whole file. Raises `AlreadyWritten` if the key is taken. An
+        upload that fails midway is cancelled, so nothing is left at the key."""
+        session = await self._start_session(key, content_type)
+        sha256, md5 = hashlib.sha256(), hashlib.md5()
+        sent, pending = 0, b""
         try:
             async for chunk in chunks:
                 sha256.update(chunk)
                 md5.update(chunk)
-                size += len(chunk)
-                buffer.extend(chunk)
-                while len(buffer) >= PART_SIZE * 2:  # keep the last part big enough
-                    await send_part(bytes(buffer[:PART_SIZE]))
-                    del buffer[:PART_SIZE]
-            if upload_id is None and len(buffer) <= PART_SIZE:
-                answer = await self._call(
-                    "put_object",
-                    Key=key,
-                    Body=bytes(buffer),
-                    ContentType=content_type,
-                    ContentMD5=base64.b64encode(md5.digest()).decode(),
-                )
-                etag_matches = answer["ETag"].strip('"') == md5.hexdigest()
-            else:
-                await send_part(bytes(buffer))
-                await self._complete(key, upload_id, etags)
-                etag_matches = None  # each part's MD5 was checked by R2 on arrival
+                pending += chunk
+                while len(pending) >= CHUNK_SIZE:
+                    piece, pending = pending[:CHUNK_SIZE], pending[CHUNK_SIZE:]
+                    await self._send_piece(session, piece, sent, total=None)
+                    sent += len(piece)
+            size = sent + len(pending)
+            body = (await self._send_piece(session, pending, sent, total=size)).json()
         except BaseException:
-            if upload_id is not None:
-                with anyio.CancelScope(shield=True):
-                    try:
-                        await self.abandon_parts(key, upload_id)
-                    except StorageError:
-                        pass  # R2 drops unfinished uploads itself after a week
+            with anyio.CancelScope(shield=True):
+                await self._cancel(session)
             raise
-        return Stored(
-            size=size,
-            sha256=sha256.hexdigest(),
-            md5=md5.hexdigest(),
-            etag_matches=etag_matches,
-        )
+        made = base64.b64decode(body.get("md5Hash", "")).hex()
+        return Stored(size, sha256.hexdigest(), md5.hexdigest(), made == md5.hexdigest())
 
-    async def chunks(self, key: str, chunk_size: int = 1024 * 1024) -> AsyncIterator[bytes]:
-        """The object's bytes, a chunk at a time (thumbnails, the fingerprint)."""
-        answer = await self._call("get_object", Key=key)
-        body = answer["Body"]
+    async def _send_piece(
+        self, session: str, piece: bytes, start: int, total: int | None
+    ) -> httpx2.Response:
+        if piece:
+            span = f"bytes {start}-{start + len(piece) - 1}/{'*' if total is None else total}"
+        else:  # nothing left to send: only the total, which finishes the upload
+            span = f"bytes */{total}"
         try:
-            while chunk := await anyio.to_thread.run_sync(body.read, chunk_size):
+            response = await self._client.put(
+                session, content=piece, headers={"Content-Range": span}
+            )
+        except httpx2.TransportError as error:
+            raise StorageError(StorageProblem.UNAVAILABLE, f"upload: {error!r}") from error
+        finished = response.status_code in (200, 201)
+        if finished if total is not None else response.status_code == 308:
+            return response
+        if response.status_code == 412:
+            raise AlreadyWritten(span)
+        problem, _retry = _classify(response.status_code)
+        raise StorageError(problem, f"upload {response.status_code}: {response.text[:500]}")
+
+    async def _cancel(self, session: str) -> None:
+        try:
+            await self._client.delete(session)  # Cloud Storage answers 499: cancelled
+        except httpx2.TransportError as error:
+            log.warning("cancelling an upload failed: %r", error)
+
+    async def chunks(self, key: str) -> AsyncIterator[bytes]:
+        response = await self._send(
+            "GET", self._object_url(key), params={"alt": "media"}, stream=True
+        )
+        try:
+            async for chunk in response.aiter_bytes():
                 yield chunk
         finally:
-            body.close()
+            await response.aclose()
 
-    async def _call(self, operation: str, **params):
-        method = getattr(self._client, operation)
-        try:
-            return await anyio.to_thread.run_sync(lambda: method(Bucket=self._bucket, **params))
-        except ClientError as error:
-            raise StorageError(_problem(error), f"{operation}: {error}") from error
-        except BotoCoreError as error:
-            raise StorageError(StorageProblem.UNAVAILABLE, f"{operation}: {error}") from error
+    # -- requests ----------------------------------------------------------------
+
+    def _object_url(self, key: str) -> str:
+        return f"{self._api}/storage/v1/b/{self._bucket}/o/{quote(key, safe='')}"
+
+    async def _send(
+        self,
+        method: str,
+        url: str,
+        *,
+        params: dict | None = None,
+        headers: dict | None = None,
+        json: dict | None = None,
+        stream: bool = False,
+    ) -> httpx2.Response:
+        """One call to Cloud Storage, retried with growing waits when it is
+        throttled or fails on its side. Every call sent here is safe to repeat."""
+        problem, detail = StorageProblem.UNAVAILABLE, ""
+        for attempt in range(RETRIES + 1):
+            if attempt:
+                await self._sleep(0.5 * 2**attempt + random.random() / 2)
+            try:
+                token = await self._token()
+            except Exception as error:  # no credentials, or Google's token service down
+                problem, detail = StorageProblem.UNAVAILABLE, f"token: {error!r}"
+                continue
+            sent = {"Authorization": f"Bearer {token}", **(headers or {})}
+            request = self._client.build_request(
+                method, url, params=params, headers=sent, json=json
+            )
+            try:
+                response = await self._client.send(request, stream=stream)
+            except httpx2.TransportError as error:
+                problem, detail = StorageProblem.UNAVAILABLE, f"{method} {url}: {error!r}"
+                log.warning("Cloud Storage request failed: %s", detail)
+                continue
+            if response.status_code < 400:
+                return response
+            if stream:
+                await response.aread()
+            await response.aclose()
+            if response.status_code == 412:
+                raise AlreadyWritten(url)
+            problem, retry = _classify(response.status_code)
+            detail = f"{response.status_code} {method} {url}: {response.text[:500]}"
+            if response.status_code != 404:
+                log.warning("Cloud Storage answered %s", detail)
+            if not retry:
+                break
+        raise StorageError(problem, detail)
 
 
-def _etag(value: str) -> str:
-    return value.strip('"')
+def _classify(status: int) -> tuple[StorageProblem, bool]:
+    """The problem, and whether trying again may help."""
+    if status == 404:
+        return StorageProblem.NOT_FOUND, False
+    if status in (401, 403):
+        return StorageProblem.NO_ACCESS, False
+    if status == 429:
+        return StorageProblem.RATE_LIMITED, True
+    if status >= 500 or status == 408:
+        return StorageProblem.UNAVAILABLE, True
+    return StorageProblem.UNAVAILABLE, False
 
 
-def _problem(error: ClientError) -> StorageProblem:
-    code = str(error.response.get("Error", {}).get("Code", ""))
-    status = error.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
-    if code in {"NoSuchKey", "NoSuchUpload", "NotFound", "404"} or status == 404:
-        return StorageProblem.NOT_FOUND
-    if code in {"AccessDenied", "403"} or status == 403:
-        return StorageProblem.NO_ACCESS
-    if code in {"SlowDown", "TooManyRequests"} or status in {429, 503}:
-        return StorageProblem.RATE_LIMITED
-    return StorageProblem.UNAVAILABLE
+def _encode(value: str) -> str:
+    """Percent-encoding as V4 signing wants it: all but A-Z a-z 0-9 - . _ ~"""
+    return quote(value, safe="-._~")
