@@ -4,8 +4,8 @@
 office's Drive and reports what the move would make, writing nothing anywhere:
 the files, their versions, sections, before-and-after pairs, covers, logos and
 portfolio media, what would be renamed to fit the new rules, and what would not
-be copied and why. Copying comes in a later change; until then only the dry run
-exists.
+be copied and why. `--copy` then makes it real (`storage_copy`): the rows, and
+each version's bytes in R2, checked; it can be run again and again.
 
 The names become rows by the page's own rules: what a stage shows is
 `stage_groups` (the page's listing), versions are `versions.group`, pairs are
@@ -32,6 +32,7 @@ import httpx2
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from backend.commands.storage_copy import copy_office
 from backend.db.isolation import scope_to_tenant
 from backend.documents import comparisons, versions
 from backend.files.models import (
@@ -49,6 +50,7 @@ from backend.storage.base import StorageError, StorageItem
 from backend.storage.connections import storage_for
 from backend.storage.google import GoogleDriveStorage, ServerIdentity
 from backend.storage.models import StorageConnection
+from backend.storage.objects import ObjectStore, R2Settings
 from backend.tenancy.models import Tenant
 from backend.web.covers import COVER_FOLDER
 from backend.web.page_files import INLINE_IMAGES, stage_groups
@@ -134,6 +136,9 @@ class Plan:
     # Where each project's files are, for the report: project id → name.
     projects: dict[uuid.UUID, str] = field(default_factory=dict)
     missing: list[str] = field(default_factory=list)  # a reference with no file found
+    # The stages read whole: their sections are settled by the copy (one not read
+    # is left as it was).
+    stages: list[uuid.UUID] = field(default_factory=list)
 
 
 # -- what the database knows about the office --------------------------------------
@@ -311,6 +316,7 @@ async def _plan_stage(storage, plan: Plan, project: ProjectSource, stage: StageS
             await _plan_section(storage, plan, folder, where, section, place)
     _settle_sections(sections)
     plan.sections.extend(sections)
+    plan.stages.append(stage.stage_id)
 
 
 async def _plan_section(storage, plan, folder, where, section, place) -> None:
@@ -636,33 +642,43 @@ async def read_office(sessionmaker, slug: str, settings: Settings, google):
         storage = storage_for(connection, settings, google)
         office = await load_office(db, tenant_id)
         await db.rollback()
-    return storage, office
+    return tenant_id, storage, office
 
 
-async def run(slug: str, settings: Settings) -> str:
+async def run(slug: str, settings: Settings, copy: bool = False) -> str:
+    """The dry run's report; with `copy`, then the copy into R2 and its report."""
+    store = None
+    if copy:
+        r2 = R2Settings.from_settings(settings)
+        if r2 is None:
+            raise SystemExit("--copy needs the R2 settings (R2_ACCOUNT_ID, R2_BUCKET, ...)")
+        store = ObjectStore.for_r2(r2)
     # The owner login, as every admin command (`make ... ENV=staging` sets only it).
     engine = create_async_engine(settings.migration_database_url)
     try:
         async with httpx2.AsyncClient(timeout=60) as http:
             google = GoogleDriveStorage(ServerIdentity(), http)
             sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
-            storage, office = await read_office(sessionmaker, slug, settings, google)
+            tenant_id, storage, office = await read_office(sessionmaker, slug, settings, google)
             plan = await plan_office(storage, office)
+            settle_names(plan)
+            text = report(plan, slug)
+            if store is not None:
+                copied = await copy_office(plan, storage, store, sessionmaker, tenant_id)
+                text = "\n".join([text, *copied.lines()])
     finally:
         await engine.dispose()
-    settle_names(plan)
-    return report(plan, slug)
+    return text
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("office", help="the office's slug")
-    parser.add_argument("--dry-run", action="store_true", help="walk and report, write nothing")
+    how = parser.add_mutually_exclusive_group(required=True)
+    how.add_argument("--dry-run", action="store_true", help="walk and report, write nothing")
+    how.add_argument("--copy", action="store_true", help="copy into R2 and write the tables")
     args = parser.parse_args(argv)
-    if not args.dry_run:
-        print("Only --dry-run exists for now: copying comes in a later change.", file=sys.stderr)
-        return 2
-    print(asyncio.run(run(args.office, Settings())))
+    print(asyncio.run(run(args.office, Settings(), copy=args.copy)))
     return 0
 
 

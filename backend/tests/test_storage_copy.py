@@ -1,0 +1,251 @@
+"""The move to R2's copy (A50, phase 2): the plan made real in the tables and
+the bucket, checked, as the app's login, and the same however often it runs."""
+
+import hashlib
+import os
+import uuid
+
+import boto3
+import pytest
+from moto import mock_aws
+from sqlalchemy import func, select
+
+from backend.commands.migrate_storage import (
+    OfficeSource,
+    ProjectSource,
+    StageSource,
+    plan_office,
+    settle_names,
+)
+from backend.commands.storage_copy import copy_office
+from backend.files.models import File, FileComparison, FileSection, FileVersion
+from backend.projects.models import ProjectStage
+from backend.storage import objects
+from backend.storage.base import StorageItem
+from backend.storage.memory import MemoryStorage
+from backend.storage.objects import ObjectStore, version_key
+from backend.tests.test_project_models import add_project
+from backend.tests.test_tenancy_models import add_tenant
+
+pytestmark = pytest.mark.anyio
+
+BUCKET = "unio-test"
+PDF, JPEG = "application/pdf", "image/jpeg"
+
+
+@pytest.fixture
+def store():
+    os.environ.setdefault("AWS_ACCESS_KEY_ID", "test")
+    os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "test")
+    with mock_aws():
+        client = boto3.client("s3", region_name="us-east-1", config=objects.CLIENT_CONFIG)
+        client.create_bucket(Bucket=BUCKET)
+        yield ObjectStore(client, BUCKET)
+
+
+@pytest.fixture
+async def office(db_session):
+    """Alinea's Casa Jardim, its stage bound to Drive's folder "s1"."""
+    tenant = await add_tenant(db_session, "alinea")
+    project = await add_project(db_session, tenant, folder_id="p")
+    stage = ProjectStage(
+        tenant_id=tenant.id, project_id=project.id, position=1, title="Estudo", folder_id="s1"
+    )
+    db_session.add(stage)
+    await db_session.flush()
+    source = OfficeSource(
+        [
+            ProjectSource(
+                project.id, "Casa Jardim", "p", None, None, [StageSource(stage.id, "Estudo", "s1")]
+            )
+        ]
+    )
+    return tenant, stage, source
+
+
+def drive() -> MemoryStorage:
+    d = MemoryStorage()
+    d.add_folder("p", "Casa Jardim")
+    d.add_folder("s1", "Estudo", "p")
+    d.add_file("pl1", "Planta.pdf", "s1", b"planta 1", PDF)
+    d.add_file("pl2", "Planta v2.pdf", "s1", b"planta 2", PDF)
+    d.add_file("before", "Cozinha (antes).jpg", "s1", b"antes", JPEG)
+    d.add_file("after", "Cozinha (depois).jpg", "s1", b"depois", JPEG)
+    d.add_folder("renders", "Renders", "s1")
+    d.add_file("sala", "Sala.jpg", "renders", b"sala", JPEG)
+    return d
+
+
+async def copy(app, store, d, office):
+    tenant, _stage, source = office
+    plan = await plan_office(d, source)
+    settle_names(plan)
+    return await copy_office(plan, d, store, app.state.sessionmaker, tenant.id)
+
+
+async def rows(db, model, tenant):
+    return list(await db.scalars(select(model).where(model.tenant_id == tenant.id)))
+
+
+async def stored_bytes(store, key) -> bytes:
+    return b"".join([chunk async for chunk in store.chunks(key)])
+
+
+# -- the first run ------------------------------------------------------------------
+
+
+async def test_every_version_is_copied_checked_and_ready(app, db_session, store, office):
+    tenant, stage, _source = office
+    d = drive()
+    done = await copy(app, store, d, office)
+    assert (done.copied, done.already, done.failed) == (5, 0, [])
+    versions = await rows(db_session, FileVersion, tenant)
+    assert len(versions) == 5
+    for version in versions:
+        assert version.ready_at is not None
+        assert version.object_key == version_key(tenant.id, version.id)
+        data = await stored_bytes(store, version.object_key)
+        assert data == d._content[version.drive_id]
+        assert version.sha256 == hashlib.sha256(data).hexdigest()
+    planta = next(f for f in await rows(db_session, File, tenant) if f.name == "Planta")
+    numbers = {v.number: v.drive_id for v in versions if v.file_id == planta.id}
+    assert numbers == {1: "pl1", 2: "pl2"}
+    assert (planta.stage_id, planta.section_id, planta.extension) == (stage.id, None, "pdf")
+
+
+async def test_sections_and_pairs_are_written(app, db_session, store, office):
+    tenant, stage, _source = office
+    await copy(app, store, drive(), office)
+    (section,) = await rows(db_session, FileSection, tenant)
+    assert (section.stage_id, section.name, section.position) == (stage.id, "Renders", 1)
+    sala = next(f for f in await rows(db_session, File, tenant) if f.name == "Sala")
+    assert sala.section_id == section.id
+    (pair,) = await rows(db_session, FileComparison, tenant)
+    files = {f.id: f.name for f in await rows(db_session, File, tenant)}
+    assert (files[pair.before_file_id], files[pair.after_file_id], pair.title) == (
+        "Cozinha (antes)",
+        "Cozinha (depois)",
+        "Cozinha",
+    )
+
+
+# -- running again ------------------------------------------------------------------
+
+
+async def test_a_second_run_copies_nothing_and_adds_no_rows(app, db_session, store, office):
+    tenant, _stage, _source = office
+    d = drive()
+    await copy(app, store, d, office)
+    before = [len(await rows(db_session, m, tenant)) for m in (File, FileVersion, FileSection)]
+    done = await copy(app, store, d, office)
+    assert (done.copied, done.already, done.failed) == (0, 5, [])
+    after = [len(await rows(db_session, m, tenant)) for m in (File, FileVersion, FileSection)]
+    assert after == before
+    assert len(await rows(db_session, FileComparison, tenant)) == 1
+
+
+async def test_a_version_added_in_drive_since_joins_its_file(app, db_session, store, office):
+    _tenant, _stage, _source = office
+    d = drive()
+    await copy(app, store, d, office)
+    d.add_file("pl3", "Planta v3.pdf", "s1", b"planta 3", PDF)
+    done = await copy(app, store, d, office)
+    assert (done.copied, done.already) == (1, 5)
+    new = await db_session.scalar(select(FileVersion).where(FileVersion.drive_id == "pl3"))
+    old = await db_session.scalar(select(FileVersion).where(FileVersion.drive_id == "pl1"))
+    assert (new.file_id, new.number) == (old.file_id, 3)
+
+
+async def test_a_file_hidden_in_drive_since_is_archived_in_place(app, db_session, store, office):
+    tenant, _stage, _source = office
+    d = drive()
+    await copy(app, store, d, office)
+    d.add_folder("arq", "_arquivados", "s1")
+    d._parents["sala"] = "arq"  # "Ocultar do cliente" moved it
+    await copy(app, store, d, office)
+    (sala,) = [f for f in await rows(db_session, File, tenant) if f.name == "Sala"]
+    assert sala.archived_at is not None and sala.hidden_at is not None
+    assert sala.section_id is None
+    (section,) = await rows(db_session, FileSection, tenant)
+    assert section.hidden_at is None  # still in Drive, now empty
+
+
+async def test_a_section_gone_from_drive_is_hidden_not_removed(app, db_session, store, office):
+    tenant, _stage, _source = office
+    d = drive()
+    await copy(app, store, d, office)
+    d._parents["sala"] = "s1"
+    del d._items["renders"]
+    await copy(app, store, d, office)
+    (section,) = await rows(db_session, FileSection, tenant)
+    assert section.hidden_at is not None
+
+
+# -- failures ----------------------------------------------------------------------
+
+
+async def test_a_copy_that_doesnt_match_drive_stays_unready_and_is_reported(
+    app, db_session, store, office
+):
+    _tenant, _stage, _source = office
+    d = drive()
+    item = d._items["pl1"]
+    d._items["pl1"] = StorageItem(
+        item.id, item.name, item.mime_type, item.size, item.modified_at, checksum="0" * 32
+    )
+    done = await copy(app, store, d, office)
+    assert len(done.failed) == 1 and "Planta.pdf" in done.failed[0]
+    version = await db_session.scalar(select(FileVersion).where(FileVersion.drive_id == "pl1"))
+    assert version.ready_at is None and version.sha256 is None
+    d._items["pl1"] = item  # put right: the next run copies it
+    done = await copy(app, store, d, office)
+    assert (done.copied, done.failed) == (1, [])
+
+
+async def test_a_file_drive_wont_give_is_reported(app, db_session, store, office):
+    d = drive()
+    del d._content["sala"]
+    done = await copy(app, store, d, office)
+    assert any("Sala.jpg" in line for line in done.failed)
+    assert done.copied == 4
+
+
+async def test_another_offices_copy_of_a_drive_id_is_never_taken(app, db_session, store, office):
+    """Drive ids are unique per office only: the copy never finds another's."""
+    tenant, _stage, _source = office
+    norte = await add_tenant(db_session, "norte", "Norte")
+    elsewhere = File(tenant_id=norte.id, purpose="logo", name="Logo", extension="png")
+    db_session.add(elsewhere)
+    await db_session.flush()
+    norte_version = uuid.uuid4()
+    db_session.add(
+        FileVersion(
+            id=norte_version,
+            tenant_id=norte.id,
+            file_id=elsewhere.id,
+            number=1,
+            object_key=version_key(norte.id, norte_version),
+            size=1,
+            content_type="image/png",
+            drive_id="pl1",
+            ready_at=func.now(),
+        )
+    )
+    await db_session.flush()
+    done = await copy(app, store, drive(), office)
+    assert done.already == 0
+    mine = await db_session.scalar(
+        select(FileVersion).where(FileVersion.tenant_id == tenant.id, FileVersion.drive_id == "pl1")
+    )
+    assert mine is not None and mine.file_id != elsewhere.id
+
+
+async def test_a_stage_drive_fails_to_list_keeps_its_sections(app, db_session, store, office):
+    """Only a stage read whole settles its sections: an error never hides them."""
+    tenant, _stage, _source = office
+    d = drive()
+    await copy(app, store, d, office)
+    del d._items["s1"]  # Drive refuses the stage's folder this time
+    await copy(app, store, d, office)
+    (section,) = await rows(db_session, FileSection, tenant)
+    assert section.hidden_at is None

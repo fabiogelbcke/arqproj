@@ -280,8 +280,11 @@ async def test_the_report_counts_each_project_and_writes_nothing(plan):
     assert "[shortcut] Casa Jardim / Estudo preliminar / Atalho" in text
 
 
-def test_only_the_dry_run_exists_for_now(capsys):
-    assert migrate_storage.main(["alinea"]) == 2
+@pytest.mark.parametrize("flags", [[], ["--dry-run", "--copy"]])
+def test_the_command_asks_for_a_dry_run_or_a_copy(capsys, flags):
+    with pytest.raises(SystemExit) as stopped:
+        migrate_storage.main(["alinea", *flags])
+    assert stopped.value.code == 2
     assert "--dry-run" in capsys.readouterr().err
 
 
@@ -339,7 +342,9 @@ async def test_the_office_is_read_alone_as_the_apps_login(app, db_session):
         )
     await db_session.flush()
     settings = Settings(environment="test")
-    storage, office = await read_office(app.state.sessionmaker, "alinea", settings, google=None)
+    _tenant, storage, office = await read_office(
+        app.state.sessionmaker, "alinea", settings, google=None
+    )
     assert [p.name for p in office.projects] == ["Casa alinea"]
     assert isinstance(storage, FolderStorage)
 
