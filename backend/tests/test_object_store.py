@@ -136,6 +136,27 @@ async def test_parts_adding_up_to_more_than_agreed_never_become_a_file(store):
     assert not store._client.list_multipart_uploads(Bucket=BUCKET).get("Uploads")
 
 
+async def test_joining_only_some_parts_never_makes_a_shorter_file(store):
+    """The size is checked on the parts being joined, not on every part sent."""
+    upload_id = await store.start_parts(KEY, "video/mp4")
+    first, last = b"a" * (5 * 1024 * 1024), b"b" * 100
+    etags = {}
+    for number, data in ((1, first), (2, last)):
+        answer = await http("PUT", store.part_link(KEY, upload_id, number), data=data)
+        etags[number] = answer.headers["ETag"]
+    with pytest.raises(objects.SizeMismatch):
+        await store.finish_parts(KEY, upload_id, {1: etags[1]}, len(first) + len(last))
+    assert await store.size_of(KEY) is None
+
+
+async def test_a_part_claimed_with_another_etag_is_refused(store):
+    upload_id = await store.start_parts(KEY, "video/mp4")
+    data = b"a" * 100
+    await http("PUT", store.part_link(KEY, upload_id, 1), data=data)
+    with pytest.raises(objects.SizeMismatch):
+        await store.finish_parts(KEY, upload_id, {1: '"outra"'}, len(data))
+
+
 @pytest.mark.parametrize("number", [0, 10_001])
 def test_a_part_number_is_within_s3s_limits(store, number):
     with pytest.raises(ValueError):
