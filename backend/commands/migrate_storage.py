@@ -13,7 +13,8 @@ The names become rows by the page's own rules: what a stage shows is
 `_arquivados` or a leading `_` (before 21 Nov 2026), is kept too, archived and
 hidden, since nothing may be lost.
 
-Read-only on Drive. Reads the database as the app's login, scoped to the office.
+Read-only on Drive. Reads the database as the owner login, as every admin
+command (`make migrate-storage OFFICE=alinea ENV=staging`), scoped to the office.
 """
 
 from __future__ import annotations
@@ -29,8 +30,8 @@ from enum import StrEnum
 
 import httpx2
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from backend.db.engine import create_engine, create_sessionmaker
 from backend.db.isolation import scope_to_tenant
 from backend.documents import comparisons, versions
 from backend.files.models import (
@@ -164,22 +165,29 @@ class OfficeSource:
     portfolio_ids: set[str] = field(default_factory=set)
 
 
-async def load_office(db) -> OfficeSource:
-    """The office's projects, stages, covers, logos and portfolio, as the session's
-    office (row-level security keeps it to that one)."""
+async def load_office(db, tenant_id: uuid.UUID) -> OfficeSource:
+    """The office's projects, stages, covers, logos and portfolio. Each query names
+    the office, besides row-level security: the owner login commands use is a
+    superuser locally, which security does not bind."""
     stages: dict[uuid.UUID, list[StageSource]] = defaultdict(list)
     rows = await db.execute(
-        select(ProjectStage).order_by(ProjectStage.project_id, ProjectStage.position)
+        select(ProjectStage)
+        .where(ProjectStage.tenant_id == tenant_id)
+        .order_by(ProjectStage.project_id, ProjectStage.position)
     )
     for stage in rows.scalars():
         title = stage.title or stage.builtin_key or f"Etapa {stage.position}"
         stages[stage.project_id].append(StageSource(stage.id, title, stage.folder_id))
     projects = [
         ProjectSource(p.id, p.name, p.folder_id, p.cover_folder_id, p.cover_file_id, stages[p.id])
-        for p in (await db.execute(select(Project).order_by(Project.created_at))).scalars()
+        for p in (
+            await db.execute(
+                select(Project).where(Project.tenant_id == tenant_id).order_by(Project.created_at)
+            )
+        ).scalars()
     ]
     office = OfficeSource(projects)
-    profile = await db.scalar(select(OfficeProfile))
+    profile = await db.scalar(select(OfficeProfile).where(OfficeProfile.tenant_id == tenant_id))
     if profile is not None:
         office.brand_folder_id = profile.brand_folder_id
         office.logo_ids = {
@@ -187,11 +195,17 @@ async def load_office(db) -> OfficeSource:
             for i in (profile.logo_file_id, profile.logo_png_file_id, profile.logo_dark_file_id)
             if i
         }
-    portfolio = await db.scalar(select(Portfolio))
+    portfolio = await db.scalar(select(Portfolio).where(Portfolio.tenant_id == tenant_id))
     if portfolio is not None:
         office.portfolio_folder_id = portfolio.folder_id
-        office.portfolio_ids = set(await db.scalars(select(PortfolioPhoto.file_id)))
-        for video in await db.scalars(select(PortfolioVideo)):
+        office.portfolio_ids = set(
+            await db.scalars(
+                select(PortfolioPhoto.file_id).where(PortfolioPhoto.tenant_id == tenant_id)
+            )
+        )
+        for video in await db.scalars(
+            select(PortfolioVideo).where(PortfolioVideo.tenant_id == tenant_id)
+        ):
             office.portfolio_ids |= {video.file_id, video.poster_file_id}
     return office
 
@@ -603,9 +617,9 @@ def _mb(size: int) -> str:
 
 
 async def read_office(sessionmaker, slug: str, settings: Settings, google):
-    """The office's file store and what the database knows of its files, read as
-    the app's login, scoped to the office, so another office's rows never come in.
-    Holds no transaction afterwards, while Drive is walked."""
+    """The office's file store and what the database knows of its files, scoped to
+    the office (row-level security, and each query names it), so another office's
+    rows never come in. Holds no transaction afterwards, while Drive is walked."""
     async with sessionmaker() as db:
         tenant_id = await db.scalar(select(Tenant.id).where(Tenant.slug == slug))
         if tenant_id is None:
@@ -614,21 +628,25 @@ async def read_office(sessionmaker, slug: str, settings: Settings, google):
         # hides every office's rows from one begun without it).
         await db.rollback()
         scope_to_tenant(db.sync_session, tenant_id)
-        connection = await db.scalar(select(StorageConnection))
+        connection = await db.scalar(
+            select(StorageConnection).where(StorageConnection.tenant_id == tenant_id)
+        )
         if connection is None:
             raise SystemExit(f"office {slug!r} has no file store connected")
         storage = storage_for(connection, settings, google)
-        office = await load_office(db)
+        office = await load_office(db, tenant_id)
         await db.rollback()
     return storage, office
 
 
 async def run(slug: str, settings: Settings) -> str:
-    engine = create_engine(settings)
+    # The owner login, as every admin command (`make ... ENV=staging` sets only it).
+    engine = create_async_engine(settings.migration_database_url)
     try:
         async with httpx2.AsyncClient(timeout=60) as http:
             google = GoogleDriveStorage(ServerIdentity(), http)
-            storage, office = await read_office(create_sessionmaker(engine), slug, settings, google)
+            sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
+            storage, office = await read_office(sessionmaker, slug, settings, google)
             plan = await plan_office(storage, office)
     finally:
         await engine.dispose()
