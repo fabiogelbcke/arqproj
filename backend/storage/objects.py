@@ -244,13 +244,19 @@ class ObjectStore:
 
     async def size_of(self, key: str) -> int | None:
         """The object's size, or None if there is none (an upload never finished)."""
+        found = await self.head(key)
+        return None if found is None else found[0]
+
+    async def head(self, key: str) -> tuple[int, str] | None:
+        """The object's size and ETag (an MD5 of its bytes when sent in one piece),
+        or None if there is none."""
         try:
             answer = await self._call("head_object", Key=key)
         except StorageError as error:
             if error.problem is StorageProblem.NOT_FOUND:
                 return None
             raise
-        return answer["ContentLength"]
+        return answer["ContentLength"], _etag(answer["ETag"])
 
     async def put(self, key: str, chunks: AsyncIterator[bytes], content_type: str) -> Stored:
         """Writes the object from chunks as they come, holding at most two parts

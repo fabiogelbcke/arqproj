@@ -1,6 +1,7 @@
 """The move to R2's copy (A50, phase 2): the plan made real in the tables and
 the bucket, checked, as the app's login, and the same however often it runs."""
 
+import dataclasses
 import hashlib
 import os
 import uuid
@@ -334,3 +335,71 @@ async def test_a_pair_made_anew_in_drive_replaces_the_old_one(db_session, store,
     new = await db_session.scalar(select(FileVersion).where(FileVersion.drive_id == "before-2"))
     after = await db_session.scalar(select(FileVersion).where(FileVersion.drive_id == "after"))
     assert (pair.before_file_id, pair.after_file_id) == (new.file_id, after.file_id)
+
+
+async def test_versions_now_two_documents_in_drive_are_reported_not_merged(
+    db_session, store, jardim
+):
+    """ "Planta v2.pdf" renamed "Corte.pdf": both documents would claim the file
+    copied as one; neither overwrites the other's row, and a person decides."""
+    tenant, _stage, _source = jardim
+    d = drive()
+    await copy(db_session, store, d, jardim)
+    d._items["pl2"] = dataclasses.replace(d._items["pl2"], name="Corte.pdf")
+    done = await copy(db_session, store, d, jardim)
+    assert len([line for line in done.failed if "agrupadas" in line]) == 2
+    names = sorted(f.name for f in await rows(db_session, File, tenant))
+    assert "Corte" not in names and names.count("Planta") == 1  # untouched
+
+
+async def test_a_pair_moved_to_another_stage_moves_whole(db_session, store, jardim):
+    tenant, stage, source = jardim
+    second = ProjectStage(
+        tenant_id=tenant.id,
+        project_id=stage.project_id,
+        position=2,
+        title="Anteprojeto",
+        folder_id="s2",
+    )
+    db_session.add(second)
+    await db_session.flush()
+    source.projects[0].stages.append(StageSource(second.id, "Anteprojeto", "s2"))
+    d = drive()
+    await copy(db_session, store, d, jardim)
+    d.add_folder("s2", "Anteprojeto", "p")
+    for item_id in ("before", "after"):
+        d._parents[item_id] = "s2"
+    done = await copy(db_session, store, d, jardim)
+    assert done.failed == []
+    (pair,) = await rows(db_session, FileComparison, tenant)
+    assert pair.stage_id == second.id
+
+
+async def test_content_replaced_in_drive_since_is_copied_again(db_session, store, jardim):
+    """Same Drive file, new bytes (Drive's "upload new version"): copied again
+    under a new key, never left as the old content."""
+    _tenant, _stage, _source = jardim
+    d = drive()
+    await copy(db_session, store, d, jardim)
+    first = await db_session.scalar(select(FileVersion).where(FileVersion.drive_id == "pl1"))
+    d._content["pl1"] = b"planta 1, revista"
+    d._items["pl1"] = dataclasses.replace(d._items["pl1"], size=len(d._content["pl1"]))
+    done = await copy(db_session, store, d, jardim)
+    assert (done.changed, done.copied, done.already) == (1, 1, 4)
+    again = await db_session.scalar(select(FileVersion).where(FileVersion.drive_id == "pl1"))
+    assert again.id != first.id
+    assert await stored_bytes(store, again.object_key) == b"planta 1, revista"
+    assert await stored_bytes(store, first.object_key) == b"planta 1"  # written once, kept
+
+
+async def test_content_of_the_same_size_is_compared_by_md5(db_session, store, jardim):
+    d = drive()
+    await copy(db_session, store, d, jardim)
+    for item_id in ("pl1", "sala"):  # Drive's MD5: one as copied, one changed
+        content = d._content[item_id] if item_id == "pl1" else b"SALA"
+        d._items[item_id] = dataclasses.replace(
+            d._items[item_id], checksum=hashlib.md5(content).hexdigest()
+        )
+    d._content["sala"] = b"SALA"
+    done = await copy(db_session, store, d, jardim)
+    assert (done.changed, done.already) == (1, 4)

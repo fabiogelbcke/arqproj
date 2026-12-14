@@ -22,7 +22,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from backend.db.isolation import scope_to_tenant
@@ -37,6 +37,7 @@ if TYPE_CHECKING:  # the plan's module runs the copy: no import at run time
 @dataclass
 class Copied:
     copied: int = 0  # versions whose bytes went into R2 in this run
+    changed: int = 0  # of those, versions whose content changed in Drive since
     already: int = 0  # versions ready from an earlier run
     bytes: int = 0
     failed: list[str] = field(default_factory=list)
@@ -50,6 +51,10 @@ class Copied:
             f"Copiadas agora: {self.copied} versões, {self.bytes / 1_000_000:.1f} MB.",
             f"Já no R2 de antes: {self.already} versões.",
         ]
+        if self.changed:
+            lines.append(
+                f"Trocadas no Drive desde a última cópia, copiadas de novo: {self.changed}."
+            )
         if self.failed:
             lines += ["", "Falharam (rode de novo; se persistir, veja o log):"]
             lines += [f"  {line}" for line in self.failed]
@@ -76,11 +81,12 @@ async def copy_tenant(
     await _archive_vanished(plan, sessionmaker, tenant_id, done)
     sections = await _write_sections(plan, sessionmaker, tenant_id)
     files: dict[int, uuid.UUID] = {}
+    contested = await _contested(plan, sessionmaker, tenant_id)
     for planned in plan.files:
         label = f"{planned.where}: {planned.shown}"
         try:
             file_id, pending, ready = await _write_file(
-                planned, sections, sessionmaker, tenant_id, done
+                planned, sections, sessionmaker, tenant_id, done, contested
             )
         except IntegrityError:
             done.failed.append(f"{label} (não coube nas regras do banco)")
@@ -89,7 +95,12 @@ async def copy_tenant(
             done.failed.append(f"{label} (versões agora agrupadas de outro jeito no Drive)")
             continue
         files[id(planned)] = file_id
-        done.already += ready
+        for version_id, size, item in ready:
+            if await _changed(store, tenant_id, version_id, size, item):
+                pending.append((version_id, item))
+                done.changed += 1
+            else:
+                done.already += 1
         for version_id, item in pending:
             if await _copy_version(item, version_id, drive, store, sessionmaker, tenant_id):
                 done.copied += 1
@@ -148,11 +159,16 @@ class Regrouped(Exception):
 
 
 async def _write_file(
-    planned: PlannedFile, sections: dict[int, uuid.UUID], sessionmaker, tenant_id, done: Copied
-) -> tuple[uuid.UUID, list[tuple[uuid.UUID, StorageItem]], int]:
+    planned: PlannedFile,
+    sections: dict[int, uuid.UUID],
+    sessionmaker,
+    tenant_id,
+    done: Copied,
+    contested: set[uuid.UUID],
+) -> tuple[uuid.UUID, list[tuple[uuid.UUID, StorageItem]], list[tuple]]:
     """The file's row, made or brought up to date with Drive, and a row for each
     of its versions. Returns the file's id, the versions still to copy (id and
-    Drive item), and how many were ready from before."""
+    Drive item), and those ready from before (id, size copied, Drive item)."""
     by_drive = {v.item.identity: v for v in planned.versions}
     async with _scoped(sessionmaker, tenant_id) as db:
         known = {
@@ -164,13 +180,28 @@ async def _write_file(
             )
         }
         file = None
-        if len({row.file_id for row in known.values()}) > 1:
+        owners = {row.file_id for row in known.values()}
+        # Versions written as one file and now two documents in Drive (or the
+        # other way round): left for a person rather than merged or split here.
+        if len(owners) > 1 or owners & contested:
             raise Regrouped
         if known:
             file = await db.get(File, next(iter(known.values())).file_id)
         if file is None:
             file = File(tenant_id=tenant_id, purpose=planned.purpose)
             db.add(file)
+        elif file.stage_id != planned.stage_id:
+            # Moved to another stage: its pairs go with this change (they are
+            # written again after, from Drive's names), or they would hold it.
+            await db.execute(
+                delete(FileComparison).where(
+                    FileComparison.tenant_id == tenant_id,
+                    or_(
+                        FileComparison.before_file_id == file.id,
+                        FileComparison.after_file_id == file.id,
+                    ),
+                )
+            )
         file.purpose = planned.purpose
         file.project_id = planned.project_id
         file.stage_id = planned.stage_id
@@ -188,7 +219,7 @@ async def _write_file(
             )
         )
         done.attention += [f"{planned.where}: {planned.shown} v{n}" for n in gone]
-        pending, ready = [], 0
+        pending, ready = [], []
         for drive_id, version in by_drive.items():
             row = known.get(drive_id)
             if row is None:
@@ -207,9 +238,31 @@ async def _write_file(
             if row.ready_at is None:
                 pending.append((row.id, version.item))
             else:
-                ready += 1
+                ready.append((row.id, row.size, version.item))
         await db.commit()
         return file.id, pending, ready
+
+
+async def _contested(plan: Plan, sessionmaker, tenant_id) -> set[uuid.UUID]:
+    """Files copied before whose versions now belong to more than one of Drive's
+    documents ("Planta v2.pdf" renamed "Corte.pdf"): found before any is
+    written, so none of those documents changes the row."""
+    owner_of: dict[str, uuid.UUID] = {}
+    ids = [v.item.identity for f in plan.files for v in f.versions]
+    async with _scoped(sessionmaker, tenant_id) as db:
+        for drive_id, file_id in await db.execute(
+            select(FileVersion.drive_id, FileVersion.file_id).where(
+                FileVersion.tenant_id == tenant_id, FileVersion.drive_id.in_(ids)
+            )
+        ):
+            owner_of[drive_id] = file_id
+    claims: dict[uuid.UUID, int] = {}
+    for planned in plan.files:
+        for owner in {
+            owner_of[v.item.identity] for v in planned.versions if v.item.identity in owner_of
+        }:
+            claims[owner] = claims.get(owner, 0) + 1
+    return {owner for owner, count in claims.items() if count > 1}
 
 
 def _keep_or_set(when, wanted: bool):
@@ -324,14 +377,14 @@ async def _copy_version(item, version_id, drive, store, sessionmaker, tenant_id)
 
 
 async def _fresh_row(version_id, sessionmaker, tenant_id) -> uuid.UUID:
-    """The same unready version under a new id. Nothing points at an unready row
-    yet; the owner login commands use may delete it (the app's may not)."""
+    """The same version under a new id, unready, so its bytes go to a new key.
+    Before the switch nothing points at a version row yet; the owner login
+    commands use may delete one (the app's may not)."""
     async with _scoped(sessionmaker, tenant_id) as db:
         old = await db.scalar(
             select(FileVersion).where(
                 FileVersion.tenant_id == tenant_id,
                 FileVersion.id == version_id,
-                FileVersion.ready_at.is_(None),
             )
         )
         new_id = uuid.uuid4()
@@ -351,6 +404,21 @@ async def _fresh_row(version_id, sessionmaker, tenant_id) -> uuid.UUID:
         )
         await db.commit()
     return new_id
+
+
+async def _changed(store, tenant_id, version_id, size, item: StorageItem) -> bool:
+    """Whether a version copied before differs from Drive's now (its content
+    replaced under the same Drive file): by size, and by Drive's MD5 against
+    R2's record of the object where it went up in one piece."""
+    if item.size is not None and item.size != size:
+        return True
+    found = await store.head(version_key(tenant_id, version_id))
+    if found is None:
+        return True  # the object is gone: copy it again
+    stored_size, etag = found
+    if item.size is not None and stored_size != item.size:
+        return True
+    return bool(item.checksum) and "-" not in etag and etag != item.checksum
 
 
 def _matches(item: StorageItem, stored) -> bool:
