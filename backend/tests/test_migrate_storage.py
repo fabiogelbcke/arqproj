@@ -1,4 +1,4 @@
-"""The move to R2's dry run (A50, phase 2): a tenant's Drive read into the rows
+"""The move to Unio's bucket, dry run (A50, phase 2): a tenant's Drive read into the rows
 the move would make, by the page's own rules, with what is renamed and what is
 not copied reported, and nothing written."""
 
@@ -313,7 +313,9 @@ def test_a_free_name_counts_on_past_the_taken_ones():
 
 async def test_the_report_counts_each_project_and_writes_nothing(plan):
     text = report(plan, "alinea")
-    assert text.startswith("Escritório alinea: o que a mudança para o R2 faria (nada foi escrito).")
+    assert text.startswith(
+        "Escritório alinea: o que a mudança de armazenamento faria (nada foi escrito)."
+    )
     assert "Casa Jardim: 14 arquivos (4 arquivados), 16 versões" in text
     assert "3 seções, 1 comparações" in text
     assert "[shortcut] Casa Jardim / Estudo preliminar / Atalho" in text

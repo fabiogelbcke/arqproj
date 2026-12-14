@@ -105,7 +105,7 @@ staff: ## Staff account + invite link: make staff TENANT=alinea EMAIL=you@x.com 
 	@test -n "$(TENANT)" -a -n "$(EMAIL)" -a -n "$(NAME)" || { echo "Usage: make staff TENANT=alinea EMAIL=you@x.com NAME=You [ROLE=owner] [ENV=staging|production]"; exit 2; }
 	$(call on_database,uv run python -m backend.commands.staff add --tenant "$(TENANT)" --email "$(EMAIL)" --name "$(NAME)" --role "$(or $(ROLE),member)")
 
-migrate-storage: ## Report what moving an office's files to R2 would make, writing nothing: make migrate-storage TENANT=alinea [ENV=staging|production]
+migrate-storage: ## Report what moving an office's files to Unio's bucket would make, writing nothing: make migrate-storage TENANT=alinea [ENV=staging|production]
 	@test -n "$(TENANT)" || { echo "Usage: make migrate-storage TENANT=alinea [ENV=staging|production]"; exit 2; }
 	$(call on_database,uv run python -m backend.commands.migrate_storage "$(TENANT)" --dry-run)
 

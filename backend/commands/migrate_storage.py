@@ -1,4 +1,4 @@
-"""Moving a tenant's files from Drive to R2 (A50, plan section 15, phase 2).
+"""Moving a tenant's files from Drive to Unio's bucket (A50, plan section 15, phase 2).
 
 `uv run python -m backend.commands.migrate_storage <tenant> --dry-run` walks the
 tenant's Drive and reports what the move would make, writing nothing anywhere:
@@ -590,7 +590,7 @@ def _free(name: str, taken: set[str], limit: int) -> str:
 
 
 def report(plan: Plan, tenant: str) -> str:
-    lines = [f"Escritório {tenant}: o que a mudança para o R2 faria (nada foi escrito).", ""]
+    lines = [f"Escritório {tenant}: o que a mudança de armazenamento faria (nada foi escrito).", ""]
     by_project: dict[uuid.UUID | None, list[PlannedFile]] = defaultdict(list)
     for file in plan.files:
         by_project[file.project_id].append(file)
