@@ -176,9 +176,11 @@ until an office's `file_store` is `bucket` (plan section 15).
   days (`gcloud storage objects list --soft-deleted`, then `restore`).
 - **Signing:** each app identity has Token Creator on itself, so it signs
   links through Google's signing API without a private key.
-- **The migration command** (`make migrate-storage … COPY=1`) runs on a laptop
-  and writes with that person's application default credentials (project
-  owners have full access); it only creates and reads objects.
+- **The migration command** (`make migrate-storage … COPY=1`) runs on a laptop.
+  Planned: it acts as `portal-<env>@` (Drive folders are shared with it, and it
+  can't delete), which needs Token Creator on that account for the person
+  running it; not granted yet (plan section 15, phase 2). Until then it uses the
+  person's application default credentials.
 - **CORS** for browser uploads: any origin (the signed link or upload session
   is the credential; no cookies), methods `PUT`, `GET`, `HEAD`, response
   headers `Content-Type`, `Content-Range`, `Range`, `x-goog-resumable`.

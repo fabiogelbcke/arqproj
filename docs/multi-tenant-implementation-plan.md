@@ -1777,7 +1777,10 @@ signed link, so the browser fetches them as they come into view and a page with
 many files doesn't wait for many signatures. Links are signed for fixed time
 windows and kept per instance, so within one a page gets the same link, the
 browser reuses a thumbnail it already has, and the app doesn't call Google
-again. Signed links show `storage.googleapis.com`: they don't work on our own
+again. A redirect to a signed link is private and cached no longer than the
+link has left to live, never by the CDN: today's long cache headers on logos
+(`project_settings.py`) and portfolio videos (`portfolio.py`) would otherwise
+hand out expired links. Signed links show `storage.googleapis.com`: they don't work on our own
 domain. The bucket needs a CORS rule for browser uploads (approved by Fabio with
 the bucket, 14 Dec 2026), and the pages' Content-Security-Policy must allow
 `https://storage.googleapis.com` where they reach it: `connect-src` for uploads,
@@ -1968,9 +1971,12 @@ idempotent, so it can be stopped, resumed and run again just before the switch;
 throttled and retried within Drive's limits, one office at a time; and runs on
 staging, with a copy of real offices' structures, before production. Two offices
 with a few projects each are small enough to run it from a developer's machine.
-There it writes to the bucket with that person's own Google credentials
-(application default credentials), not the app's identity; it only creates and
-reads objects, never writing over a key.
+There it acts as the environment's app identity (`portal-<env>@`): the offices'
+Drive folders are shared with that identity, not with the person running it, and
+it can't delete or overwrite in the bucket. The person needs Token Creator on
+that account, to grant with Fabio's approval before the first run against real
+Drive folders (not granted yet; the command reads and writes as the person's own
+credentials until then, which works only for folders shared with them).
 
 #### Phase 3: the switch, one evening per office
 
