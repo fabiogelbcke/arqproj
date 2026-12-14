@@ -14,6 +14,7 @@ from backend.commands.migrate_storage import (
     StageSource,
     load_office,
     plan_office,
+    read_office,
     report,
     settle_names,
 )
@@ -22,8 +23,11 @@ from backend.office.models import LogoType, OfficeProfile
 from backend.portfolio.models import Portfolio
 from backend.projects.enums import CoverType
 from backend.projects.models import ProjectStage
+from backend.settings import Settings
 from backend.storage.base import SHORTCUT_TYPE, StorageItem
+from backend.storage.folder import FolderStorage
 from backend.storage.memory import MemoryStorage
+from backend.storage.models import StorageConnection, StorageKind
 from backend.tests.test_database_rules import a_work, photo, video
 from backend.tests.test_project_models import add_project
 from backend.tests.test_tenancy_models import add_tenant
@@ -145,7 +149,8 @@ async def test_two_files_of_one_name_keep_both_the_second_renamed(plan):
     first, second = named(plan, "Memorial.pdf"), named(plan, "Memorial (2).pdf")
     assert {first.versions[0].item.id, second.versions[0].item.id} == {"m1", "m2"}
     assert second.renamed_from == "Memorial.pdf"
-    assert "Memorial.pdf → Memorial (2).pdf" in report(plan, "alinea")
+    line = "Casa Jardim / Estudo preliminar: Memorial.pdf → Memorial (2).pdf"
+    assert line in report(plan, "alinea")
 
 
 async def test_a_before_and_after_pair_keeps_its_title_and_labels(plan):
@@ -315,3 +320,25 @@ async def test_the_database_says_where_the_office_keeps_its_files(db_session):
     assert (loaded.brand_folder_id, loaded.logo_ids) == ("marca", {"logo"})
     assert loaded.portfolio_folder_id == "portfolio"
     assert loaded.portfolio_ids == {"foto", "filme", "capa-1"}  # the video's poster too
+
+
+async def test_the_office_is_read_alone_as_the_apps_login(app, db_session):
+    """Read as the app's login, which row-level security binds: only the office
+    asked for comes in, never another's (and its own does, which a session
+    scoped too late would hide)."""
+    for slug in ("alinea", "norte"):
+        tenant = await add_tenant(db_session, slug, slug.title())
+        await add_project(db_session, tenant, name=f"Casa {slug}")
+        db_session.add(
+            StorageConnection(tenant_id=tenant.id, kind=StorageKind.FOLDER, root_id=slug)
+        )
+    await db_session.flush()
+    settings = Settings(environment="test")
+    storage, office = await read_office(app.state.sessionmaker, "alinea", settings, google=None)
+    assert [p.name for p in office.projects] == ["Casa alinea"]
+    assert isinstance(storage, FolderStorage)
+
+
+async def test_an_unknown_office_stops_the_command(app):
+    with pytest.raises(SystemExit, match="no office"):
+        await read_office(app.state.sessionmaker, "ninguem", Settings(environment="test"), None)

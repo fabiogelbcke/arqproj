@@ -76,6 +76,7 @@ class PlannedSection:
     hidden: bool
     folder_id: str
     renamed_from: str | None = None
+    where: str = ""  # the project and stage, for the report
 
 
 @dataclass
@@ -96,6 +97,7 @@ class PlannedFile:
     hidden: bool = False
     archived: bool = False
     renamed_from: str | None = None
+    where: str = ""  # the project, stage and section, for the report
 
     @property
     def size(self) -> int:
@@ -266,7 +268,13 @@ async def _plan_stage(storage, plan: Plan, project: ProjectSource, stage: StageS
 
     def new_section(folder: StorageItem, name: str, hidden: bool) -> PlannedSection:
         section = PlannedSection(
-            project.project_id, stage.stage_id, name, len(sections) + 1, hidden, folder.id
+            project.project_id,
+            stage.stage_id,
+            name,
+            len(sections) + 1,
+            hidden,
+            folder.id,
+            where=where,
         )
         sections.append(section)
         return section
@@ -400,6 +408,7 @@ def _plan_documents(
             section=section,
             hidden=archived,
             archived=archived,
+            where=f"{where} / {section.name}" if section else where,
         )
         planned[id(document)] = file
         plan.files.append(file)
@@ -456,6 +465,7 @@ def _plan_single(plan, purpose, where, item, project_id, archived) -> None:
             [PlannedVersion(1, item)],
             project_id=project_id,
             archived=archived,
+            where=where,
         )
     )
 
@@ -563,7 +573,7 @@ def report(plan: Plan, office: str) -> str:
         lines += ["", "Renomeados para caber nas regras novas:"]
         for row in renamed:
             new = row.shown if isinstance(row, PlannedFile) else f"seção {row.name}"
-            lines.append(f"  {row.renamed_from} → {new}")
+            lines.append(f"  {row.where}: {row.renamed_from} → {new}")
     if plan.skipped:
         lines += ["", "Não copiados:"]
         for skipped in plan.skipped:
@@ -592,24 +602,33 @@ def _mb(size: int) -> str:
 # -- the command --------------------------------------------------------------------
 
 
+async def read_office(sessionmaker, slug: str, settings: Settings, google):
+    """The office's file store and what the database knows of its files, read as
+    the app's login, scoped to the office, so another office's rows never come in.
+    Holds no transaction afterwards, while Drive is walked."""
+    async with sessionmaker() as db:
+        tenant_id = await db.scalar(select(Tenant.id).where(Tenant.slug == slug))
+        if tenant_id is None:
+            raise SystemExit(f"no office {slug!r}")
+        # The office applies from the next transaction on (row-level security
+        # hides every office's rows from one begun without it).
+        await db.rollback()
+        scope_to_tenant(db.sync_session, tenant_id)
+        connection = await db.scalar(select(StorageConnection))
+        if connection is None:
+            raise SystemExit(f"office {slug!r} has no file store connected")
+        storage = storage_for(connection, settings, google)
+        office = await load_office(db)
+        await db.rollback()
+    return storage, office
+
+
 async def run(slug: str, settings: Settings) -> str:
     engine = create_engine(settings)
     try:
-        async with create_sessionmaker(engine)() as db, httpx2.AsyncClient(timeout=60) as http:
-            tenant_id = await db.scalar(select(Tenant.id).where(Tenant.slug == slug))
-            if tenant_id is None:
-                raise SystemExit(f"no office {slug!r}")
-            # The office applies from the next transaction on (row-level security
-            # hides every office's rows from one begun without it).
-            await db.rollback()
-            scope_to_tenant(db.sync_session, tenant_id)
-            connection = await db.scalar(select(StorageConnection))
-            if connection is None:
-                raise SystemExit(f"office {slug!r} has no file store connected")
+        async with httpx2.AsyncClient(timeout=60) as http:
             google = GoogleDriveStorage(ServerIdentity(), http)
-            storage = storage_for(connection, settings, google)
-            office = await load_office(db)
-            await db.rollback()  # nothing held open while Drive is walked
+            storage, office = await read_office(create_sessionmaker(engine), slug, settings, google)
             plan = await plan_office(storage, office)
     finally:
         await engine.dispose()
