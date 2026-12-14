@@ -162,6 +162,12 @@ def test_the_app_has_exactly_the_access_migrations_granted(migrated_url):
         ("comments", "INSERT"),
         # The portfolio: the office's to change, all of it.
         *((table, privilege) for table in PORTFOLIO_TABLES for privilege in CRUD),
+        # Files on R2 (A50): added and changed, never deleted (A31); a version
+        # only learns things afterwards (column grants below); a pair can be undone.
+        *((table, p) for table in ("file_sections", "files") for p in CRUD[:3]),
+        ("file_versions", "SELECT"),
+        ("file_versions", "INSERT"),
+        *(("file_comparisons", privilege) for privilege in CRUD),
     }
     assert _column_grants(migrated_url, group) == {
         ("comments", "removed_at", "UPDATE"),  # staff remove one (A49)
@@ -224,6 +230,10 @@ def test_the_app_has_exactly_the_access_migrations_granted(migrated_url):
         ("project_stages", "completed_at", "UPDATE"),
         ("project_slugs", "is_current", "UPDATE"),
         ("project_events", "batch_id", "UPDATE"),
+        *(
+            ("file_versions", column, "UPDATE")
+            for column in ("sha256", "ready_at", "drive_id", "drive_synced_at")
+        ),
     }
     assert _grants(migrated_url, RUNTIME_ROLE) == set()
     assert _column_grants(migrated_url, RUNTIME_ROLE) == set()
