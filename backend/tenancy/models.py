@@ -33,6 +33,14 @@ class Feature(StrEnum):
     WHATSAPP_UPDATES = "whatsapp_updates"  # client updates by WhatsApp too (A47)
 
 
+class FileStore(StrEnum):
+    """Where a tenant's files live (A50). Each tenant stays on Drive until its
+    own switch evening; an operator flips it."""
+
+    DRIVE = "drive"  # its Google Drive folder, listed live (A10)
+    R2 = "r2"  # Unio's bucket, listed from the file tables
+
+
 class Locale(StrEnum):
     """Languages the site's own text is translated into. Text an office writes
     itself is shown as written."""
@@ -48,6 +56,7 @@ class Tenant(IdMixin, TimestampsMixin, Base):
         CheckConstraint("length(btrim(name)) > 0", name="name_not_blank"),
         enum_check("status", TenantStatus),
         enum_check("locale", Locale),
+        enum_check("file_store", FileStore),
     )
 
     slug: Mapped[str] = mapped_column(Text, unique=True)
@@ -60,6 +69,13 @@ class Tenant(IdMixin, TimestampsMixin, Base):
     # The features switched on for this office. No CHECK: a feature comes and goes
     # without a migration; one the code no longer knows is ignored.
     features: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))
+    file_store: Mapped[FileStore] = mapped_column(
+        TextEnum(FileStore), server_default=text("'drive'")
+    )
+    # For a few days after the tenant's switch to R2, new files and versions are
+    # also copied into its Drive folder, as the way back (A50). Not a feature
+    # tenants see: an operator turns it on and off.
+    drive_backup: Mapped[bool] = mapped_column(server_default=text("false"))
 
     domains: Mapped[list[TenantDomain]] = relationship(back_populates="tenant")
 

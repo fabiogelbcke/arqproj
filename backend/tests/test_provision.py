@@ -73,96 +73,105 @@ def test_the_app_has_exactly_the_access_migrations_granted(migrated_url):
     Any new grant must be added here on purpose."""
     command.upgrade(alembic_config(migrated_url), "head")
     group = app_role_for(make_url(migrated_url).database)
-    assert _grants(migrated_url, group) == {
-        ("tenants", "SELECT"),
-        ("tenant_domains", "SELECT"),
-        ("users", "SELECT"),
-        ("users", "INSERT"),  # an owner's invite, or the shared link, makes an account (A36)
-        ("users", "DELETE"),  # a cancelled invite (only one not in yet)
-        ("join_links", "SELECT"),
-        ("join_links", "INSERT"),
-        ("sessions", "SELECT"),
-        ("sessions", "INSERT"),
-        ("sessions", "UPDATE"),
-        ("password_links", "SELECT"),
-        ("password_links", "INSERT"),  # "Esqueceu a senha?" emails a reset link
-        ("projects", "SELECT"),
-        ("projects", "INSERT"),
-        ("project_slugs", "SELECT"),
-        ("project_slugs", "INSERT"),
-        ("project_stages", "SELECT"),
-        ("project_stages", "INSERT"),
-        ("project_stages", "DELETE"),
-        ("project_details", "SELECT"),
-        ("project_details", "INSERT"),
-        ("project_details", "UPDATE"),
-        ("project_details", "DELETE"),
-        ("meetings", "SELECT"),
-        ("meetings", "INSERT"),
-        ("meetings", "UPDATE"),
-        ("meetings", "DELETE"),
-        ("project_recipients", "SELECT"),
-        ("project_recipients", "INSERT"),
-        ("project_recipients", "UPDATE"),
-        ("project_recipients", "DELETE"),
-        ("project_members", "SELECT"),  # who works on each project (A41)
-        ("project_members", "INSERT"),
-        ("project_members", "DELETE"),
-        ("project_events", "SELECT"),
-        ("project_events", "INSERT"),
-        ("project_files_seen", "SELECT"),
-        ("project_files_seen", "INSERT"),
-        ("notification_batches", "SELECT"),
-        ("notification_batches", "INSERT"),
-        ("notification_batches", "UPDATE"),
-        ("notification_deliveries", "SELECT"),
-        ("notification_deliveries", "INSERT"),
-        ("notification_deliveries", "UPDATE"),
-        ("project_whatsapp_recipients", "SELECT"),  # client WhatsApp numbers (A47)
-        ("project_whatsapp_recipients", "INSERT"),
-        ("project_whatsapp_recipients", "UPDATE"),
-        ("project_whatsapp_recipients", "DELETE"),
-        ("whatsapp_deliveries", "SELECT"),
-        ("whatsapp_deliveries", "INSERT"),
-        ("whatsapp_deliveries", "UPDATE"),
-        ("whatsapp_opt_outs", "SELECT"),  # SAIR, for every office (A47)
-        ("whatsapp_opt_outs", "INSERT"),
-        ("whatsapp_opt_outs", "UPDATE"),  # each SAIR dates the stop anew
-        ("whatsapp_messages_seen", "SELECT"),  # Meta's messages handled once (A47)
-        ("whatsapp_messages_seen", "INSERT"),
-        ("notice_settings", "SELECT"),  # "Avisos", for every office (A48)
-        ("maintenance_runs", "SELECT"),
-        ("maintenance_runs", "INSERT"),
-        ("maintenance_runs", "UPDATE"),
-        ("storage_connections", "SELECT"),
-        ("storage_connections", "INSERT"),
-        ("storage_connections", "UPDATE"),
-        ("storage_connections", "DELETE"),
-        ("office_profiles", "SELECT"),
-        ("office_profiles", "INSERT"),
-        ("office_profiles", "UPDATE"),
-        ("project_types", "SELECT"),
-        ("detail_types", "SELECT"),
-        ("stage_definitions", "SELECT"),
-        ("project_type_stages", "SELECT"),
-        ("share_links", "SELECT"),
-        ("share_links", "INSERT"),
-        ("share_link_files", "SELECT"),
-        ("share_link_files", "INSERT"),
-        ("share_link_files", "DELETE"),  # "Atualizar link" replaces its files
-        # Proposals (A42): the office's service presets are its to change; a
-        # proposal's versions are only ever added.
-        ("proposal_service_presets", "SELECT"),
-        ("proposal_service_presets", "INSERT"),
-        ("proposal_service_presets", "UPDATE"),
-        ("proposal_service_presets", "DELETE"),
-        ("proposals", "SELECT"),
-        ("proposals", "INSERT"),
-        ("comments", "SELECT"),  # A49: added, never rewritten
-        ("comments", "INSERT"),
-        # The portfolio: the office's to change, all of it.
-        *((table, privilege) for table in PORTFOLIO_TABLES for privilege in CRUD),
-    }
+    assert (
+        _grants(migrated_url, group)
+        == {
+            ("tenants", "SELECT"),
+            ("tenant_domains", "SELECT"),
+            ("users", "SELECT"),
+            ("users", "INSERT"),  # an owner's invite, or the shared link, makes an account (A36)
+            ("users", "DELETE"),  # a cancelled invite (only one not in yet)
+            ("join_links", "SELECT"),
+            ("join_links", "INSERT"),
+            ("sessions", "SELECT"),
+            ("sessions", "INSERT"),
+            ("sessions", "UPDATE"),
+            ("password_links", "SELECT"),
+            ("password_links", "INSERT"),  # "Esqueceu a senha?" emails a reset link
+            ("projects", "SELECT"),
+            ("projects", "INSERT"),
+            ("project_slugs", "SELECT"),
+            ("project_slugs", "INSERT"),
+            ("project_stages", "SELECT"),
+            ("project_stages", "INSERT"),
+            ("project_stages", "DELETE"),
+            ("project_details", "SELECT"),
+            ("project_details", "INSERT"),
+            ("project_details", "UPDATE"),
+            ("project_details", "DELETE"),
+            ("meetings", "SELECT"),
+            ("meetings", "INSERT"),
+            ("meetings", "UPDATE"),
+            ("meetings", "DELETE"),
+            ("project_recipients", "SELECT"),
+            ("project_recipients", "INSERT"),
+            ("project_recipients", "UPDATE"),
+            ("project_recipients", "DELETE"),
+            ("project_members", "SELECT"),  # who works on each project (A41)
+            ("project_members", "INSERT"),
+            ("project_members", "DELETE"),
+            ("project_events", "SELECT"),
+            ("project_events", "INSERT"),
+            ("project_files_seen", "SELECT"),
+            ("project_files_seen", "INSERT"),
+            ("notification_batches", "SELECT"),
+            ("notification_batches", "INSERT"),
+            ("notification_batches", "UPDATE"),
+            ("notification_deliveries", "SELECT"),
+            ("notification_deliveries", "INSERT"),
+            ("notification_deliveries", "UPDATE"),
+            ("project_whatsapp_recipients", "SELECT"),  # client WhatsApp numbers (A47)
+            ("project_whatsapp_recipients", "INSERT"),
+            ("project_whatsapp_recipients", "UPDATE"),
+            ("project_whatsapp_recipients", "DELETE"),
+            ("whatsapp_deliveries", "SELECT"),
+            ("whatsapp_deliveries", "INSERT"),
+            ("whatsapp_deliveries", "UPDATE"),
+            ("whatsapp_opt_outs", "SELECT"),  # SAIR, for every office (A47)
+            ("whatsapp_opt_outs", "INSERT"),
+            ("whatsapp_opt_outs", "UPDATE"),  # each SAIR dates the stop anew
+            ("whatsapp_messages_seen", "SELECT"),  # Meta's messages handled once (A47)
+            ("whatsapp_messages_seen", "INSERT"),
+            ("notice_settings", "SELECT"),  # "Avisos", for every office (A48)
+            ("maintenance_runs", "SELECT"),
+            ("maintenance_runs", "INSERT"),
+            ("maintenance_runs", "UPDATE"),
+            ("storage_connections", "SELECT"),
+            ("storage_connections", "INSERT"),
+            ("storage_connections", "UPDATE"),
+            ("storage_connections", "DELETE"),
+            ("office_profiles", "SELECT"),
+            ("office_profiles", "INSERT"),
+            ("office_profiles", "UPDATE"),
+            ("project_types", "SELECT"),
+            ("detail_types", "SELECT"),
+            ("stage_definitions", "SELECT"),
+            ("project_type_stages", "SELECT"),
+            ("share_links", "SELECT"),
+            ("share_links", "INSERT"),
+            ("share_link_files", "SELECT"),
+            ("share_link_files", "INSERT"),
+            ("share_link_files", "DELETE"),  # "Atualizar link" replaces its files
+            # Proposals (A42): the office's service presets are its to change; a
+            # proposal's versions are only ever added.
+            ("proposal_service_presets", "SELECT"),
+            ("proposal_service_presets", "INSERT"),
+            ("proposal_service_presets", "UPDATE"),
+            ("proposal_service_presets", "DELETE"),
+            ("proposals", "SELECT"),
+            ("proposals", "INSERT"),
+            ("comments", "SELECT"),  # A49: added, never rewritten
+            ("comments", "INSERT"),
+            # The portfolio: the office's to change, all of it.
+            *((table, privilege) for table in PORTFOLIO_TABLES for privilege in CRUD),
+            # Files on R2 (A50): added and changed, never deleted (A31); a version
+            # only learns things afterwards (column grants below); a pair can be undone.
+            *((table, p) for table in ("file_sections", "files") for p in CRUD[:3]),
+            ("file_versions", "SELECT"),
+            ("file_versions", "INSERT"),
+            *(("file_comparisons", privilege) for privilege in CRUD),
+        }
+    )
     assert _column_grants(migrated_url, group) == {
         ("comments", "removed_at", "UPDATE"),  # staff remove one (A49)
         ("comments", "alert_batch", "UPDATE"),  # its client's comment emailed
@@ -224,6 +233,10 @@ def test_the_app_has_exactly_the_access_migrations_granted(migrated_url):
         ("project_stages", "completed_at", "UPDATE"),
         ("project_slugs", "is_current", "UPDATE"),
         ("project_events", "batch_id", "UPDATE"),
+        *(
+            ("file_versions", column, "UPDATE")
+            for column in ("sha256", "ready_at", "drive_id", "drive_synced_at")
+        ),
     }
     assert _grants(migrated_url, RUNTIME_ROLE) == set()
     assert _column_grants(migrated_url, RUNTIME_ROLE) == set()
