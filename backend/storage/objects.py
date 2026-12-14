@@ -317,23 +317,52 @@ class ObjectStore:
     async def _send_piece(
         self, session: str, piece: bytes, start: int, total: int | None
     ) -> httpx2.Response:
-        if piece:
-            span = f"bytes {start}-{start + len(piece) - 1}/{'*' if total is None else total}"
-        else:  # nothing left to send: only the total, which finishes the upload
-            span = f"bytes */{total}"
-        try:
-            response = await self._client.put(
-                session, content=piece, headers={"Content-Range": span}
-            )
-        except httpx2.TransportError as error:
-            raise StorageError(StorageProblem.UNAVAILABLE, f"upload: {error!r}") from error
-        finished = response.status_code in (200, 201)
-        if finished if total is not None else response.status_code == 308:
-            return response
-        if response.status_code == 412:
-            raise AlreadyWritten(span)
-        problem, _retry = _classify(response.status_code)
-        raise StorageError(problem, f"upload {response.status_code}: {response.text[:500]}")
+        """Sends `piece` (the object's bytes from `start`) until Cloud Storage
+        holds all of it: a 308 says, in `Range`, how much it kept, and the rest
+        is sent again. A piece that fails (throttled, Google's side, the
+        network) is retried with growing waits after asking the session how
+        much it holds. The last piece (`total` known) finishes the upload."""
+        end, held, ask = start + len(piece), start, False
+        failures, problem, detail = 0, StorageProblem.UNAVAILABLE, ""
+        size = "*" if total is None else str(total)
+        while True:
+            if ask:  # only ask how much arrived
+                content, span = b"", f"bytes */{size}"
+            else:
+                content = piece[held - start :]
+                span = f"bytes {held}-{end - 1}/{size}" if content else f"bytes */{size}"
+            try:
+                response = await self._client.put(
+                    session, content=content, headers={"Content-Range": span}
+                )
+            except httpx2.TransportError as error:
+                response, detail = None, f"upload: {error!r}"
+            if response is not None:
+                status = response.status_code
+                if status in (200, 201) and total is not None:
+                    return response
+                if status == 308:
+                    kept, ask = _held(response), False
+                    if kept >= end and total is None:
+                        return response
+                    if kept < start:  # pieces it confirmed before are gone
+                        raise StorageError(StorageProblem.UNAVAILABLE, f"upload lost bytes: {span}")
+                    if kept != held or not content:
+                        held = kept
+                        continue  # send what it doesn't hold, at once
+                    detail = f"upload kept nothing of {span}"
+                elif status == 412:
+                    raise AlreadyWritten(span)
+                else:
+                    problem, retry = _classify(status)
+                    detail = f"upload {status}: {response.text[:500]}"
+                    if not retry:
+                        raise StorageError(problem, detail)
+            failures += 1
+            if failures > RETRIES:
+                raise StorageError(problem, detail)
+            await self._sleep(0.5 * 2**failures + random.random() / 2)
+            ask = True
 
     async def _cancel(self, session: str) -> None:
         try:
@@ -414,6 +443,13 @@ def _classify(status: int) -> tuple[StorageProblem, bool]:
     if status >= 500 or status == 408:
         return StorageProblem.UNAVAILABLE, True
     return StorageProblem.UNAVAILABLE, False
+
+
+def _held(response: httpx2.Response) -> int:
+    """How many bytes an upload session holds, from a 308's `Range: bytes=0-N`;
+    none when it has no `Range`."""
+    span = response.headers.get("Range", "")
+    return int(span.rsplit("-", 1)[1]) + 1 if span.startswith("bytes=0-") else 0
 
 
 def _encode(value: str) -> str:
