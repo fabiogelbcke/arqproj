@@ -1730,9 +1730,11 @@ moving touch no bytes. The server always builds a key from the office it knows,
 never from a path the browser sends, and a test holds it to that. No office needs
 its files in a particular region. R2's per-bucket limits apply to managing the
 bucket, not to reading and writing files; if one ever matters, an office's prefix
-can be copied to its own bucket. R2 becomes a fourth version of the `Storage`
-interface (`backend/storage/base.py`), with the writes it lacks today. Locally
-and in tests a folder on the machine, or memory, stands in for the bucket.
+can be copied to its own bucket. R2 is an object store (`backend/storage/objects.py`)
+beside the `Storage` interface (`backend/storage/base.py`), not a fourth version
+of it: `Storage` lists folders, and on R2 the file tables are the listing. Tests
+use a stand-in for S3/R2; locally a folder on the machine will stand in for the
+bucket.
 
 **Where an office's files live** is `tenants.file_store`, beside its features
 (A40), set by operators. It is apart from `storage_connections.kind`, which says
@@ -2008,7 +2010,7 @@ waits until there are none.
 | Version grouping changes (names that looked like one document) | The page's own rules; dry-run report reviewed per office before the switch |
 | PDF thumbnails missing or slow | File-type icon until the thumbnail exists; a backfill for migrated files |
 | A presigned link shared outside | Expiry in minutes, and the app's access check before every signature |
-| Files deleted from R2 by a bug or a leaked key, once R2 is the only copy | A bucket rule that blocks deleting objects for a period (Fabio, 14 Dec 2026), set up with the bucket, before the first switch. R2's keys seem to offer read or read-and-write, delete included, so the rule is the guard; a key without delete is used too if R2 offers one (to confirm at setup) |
+| Files deleted from R2 by a bug or a leaked key, once R2 is the only copy | A bucket rule that blocks deleting objects for a period (Fabio, 14 Dec 2026), set up with the bucket, before the first switch. It covers version objects only (`t/*/v/`): such a rule also blocks overwriting, which thumbnails need. A version's key is written once: a copy that fails its check is written again under a new version id. R2's keys seem to offer read or read-and-write, delete included, so the rule is the guard; a key without delete is used too if R2 offers one (to confirm at setup) |
 
 **Rollback:** setting the office's `file_store` back to `drive` returns it to
 reading its Drive folder as it was at the switch, plus what the backup copied:
