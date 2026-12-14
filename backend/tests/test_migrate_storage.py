@@ -24,7 +24,7 @@ from backend.portfolio.models import Portfolio
 from backend.projects.enums import CoverType
 from backend.projects.models import ProjectStage
 from backend.settings import Settings
-from backend.storage.base import SHORTCUT_TYPE, StorageItem
+from backend.storage.base import SHORTCUT_TYPE, StorageError, StorageItem, StorageProblem
 from backend.storage.folder import FolderStorage
 from backend.storage.memory import MemoryStorage
 from backend.storage.models import StorageConnection, StorageKind
@@ -208,6 +208,31 @@ async def test_a_project_folder_drive_wont_list_is_reported_with_its_stages():
     unreadable = [(s.where, s.name) for s in planned.skipped if s.reason is SkipReason.UNREADABLE]
     assert ("Casa Jardim", "Estudo preliminar") in unreadable
     assert all(f.stage_id != STUDY for f in planned.files)
+
+
+class ListsOnce:
+    """Drive answering a folder's first listing, then failing (after its own
+    retries) the next."""
+
+    def __init__(self, inner: MemoryStorage, folder: str) -> None:
+        self._inner, self._folder, self._listed = inner, folder, 0
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    async def list_folder(self, folder_id):
+        if folder_id == self._folder:
+            self._listed += 1
+            if self._listed > 1:
+                raise StorageError(StorageProblem.UNAVAILABLE, "Drive says no")
+        return await self._inner.list_folder(folder_id)
+
+
+async def test_a_stage_whose_second_listing_fails_is_reported_and_left_alone():
+    planned = await plan_tenant(ListsOnce(drive(), "s1"), jardim_source())
+    unreadable = [s.where for s in planned.skipped if s.reason is SkipReason.UNREADABLE]
+    assert "Casa Jardim / Estudo preliminar" in unreadable
+    assert STUDY not in planned.stages  # so nothing in it is hidden or archived
 
 
 # -- covers, logos and the portfolio --------------------------------------------------

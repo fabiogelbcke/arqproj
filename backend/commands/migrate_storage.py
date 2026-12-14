@@ -297,7 +297,9 @@ async def _plan_stage(storage, plan: Plan, project: ProjectSource, stage: StageS
     except StorageError:
         plan.skipped.append(Skipped(where, "", SkipReason.UNREADABLE))
         return
-    items = await _list(storage, plan, stage.folder_id, where) or []
+    items = await _list(storage, plan, stage.folder_id, where)
+    if items is None:  # reported unreadable: the stage is left as it is
+        return
     sections: list[PlannedSection] = []
 
     def new_section(folder: StorageItem, name: str, hidden: bool) -> PlannedSection:
