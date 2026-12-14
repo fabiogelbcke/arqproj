@@ -1,7 +1,7 @@
-"""Moving an office's files from Drive to R2 (A50, plan section 15, phase 2).
+"""Moving a tenant's files from Drive to R2 (A50, plan section 15, phase 2).
 
-`uv run python -m backend.commands.migrate_storage <office> --dry-run` walks the
-office's Drive and reports what the move would make, writing nothing anywhere:
+`uv run python -m backend.commands.migrate_storage <tenant> --dry-run` walks the
+tenant's Drive and reports what the move would make, writing nothing anywhere:
 the files, their versions, sections, before-and-after pairs, covers, logos and
 portfolio media, what would be renamed to fit the new rules, and what would not
 be copied and why. `--copy` then makes it real (`storage_copy`): the rows, and
@@ -14,7 +14,7 @@ The names become rows by the page's own rules: what a stage shows is
 hidden, since nothing may be lost.
 
 Read-only on Drive. Reads the database as the owner login, as every admin
-command (`make migrate-storage OFFICE=alinea ENV=staging`), scoped to the office.
+command (`make migrate-storage TENANT=alinea ENV=staging`), scoped to the tenant.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ import httpx2
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from backend.commands.storage_copy import copy_office
+from backend.commands.storage_copy import copy_tenant
 from backend.db.isolation import scope_to_tenant
 from backend.documents import comparisons, versions
 from backend.files.models import (
@@ -67,6 +67,9 @@ class SkipReason(StrEnum):
     DEEPER_FOLDER = "deeper_folder"  # sections are one level; a folder inside one is flagged
     PROJECT_METADATA = "project_metadata"
     OUTSIDE_STAGES = "outside_stages"  # in a project's folder, but in none of its stages
+    # A stage's folder no longer in its project's (moved or deleted in Drive):
+    # the page doesn't show it either (page_files' check), nor is it copied.
+    OUTSIDE_PROJECT = "outside_project"
     UNREADABLE = "unreadable"  # Drive refused or failed to list it
 
 
@@ -141,7 +144,7 @@ class Plan:
     stages: list[uuid.UUID] = field(default_factory=list)
 
 
-# -- what the database knows about the office --------------------------------------
+# -- what the database knows about the tenant --------------------------------------
 
 
 @dataclass
@@ -162,7 +165,7 @@ class ProjectSource:
 
 
 @dataclass
-class OfficeSource:
+class TenantSource:
     projects: list[ProjectSource]
     brand_folder_id: str | None = None
     logo_ids: set[str] = field(default_factory=set)
@@ -170,9 +173,9 @@ class OfficeSource:
     portfolio_ids: set[str] = field(default_factory=set)
 
 
-async def load_office(db, tenant_id: uuid.UUID) -> OfficeSource:
-    """The office's projects, stages, covers, logos and portfolio. Each query names
-    the office, besides row-level security: the owner login commands use is a
+async def load_tenant(db, tenant_id: uuid.UUID) -> TenantSource:
+    """The tenant's projects, stages, covers, logos and portfolio. Each query names
+    the tenant, besides row-level security: the owner login commands use is a
     superuser locally, which security does not bind."""
     stages: dict[uuid.UUID, list[StageSource]] = defaultdict(list)
     rows = await db.execute(
@@ -191,19 +194,19 @@ async def load_office(db, tenant_id: uuid.UUID) -> OfficeSource:
             )
         ).scalars()
     ]
-    office = OfficeSource(projects)
+    tenant = TenantSource(projects)
     profile = await db.scalar(select(OfficeProfile).where(OfficeProfile.tenant_id == tenant_id))
     if profile is not None:
-        office.brand_folder_id = profile.brand_folder_id
-        office.logo_ids = {
+        tenant.brand_folder_id = profile.brand_folder_id
+        tenant.logo_ids = {
             i
             for i in (profile.logo_file_id, profile.logo_png_file_id, profile.logo_dark_file_id)
             if i
         }
     portfolio = await db.scalar(select(Portfolio).where(Portfolio.tenant_id == tenant_id))
     if portfolio is not None:
-        office.portfolio_folder_id = portfolio.folder_id
-        office.portfolio_ids = set(
+        tenant.portfolio_folder_id = portfolio.folder_id
+        tenant.portfolio_ids = set(
             await db.scalars(
                 select(PortfolioPhoto.file_id).where(PortfolioPhoto.tenant_id == tenant_id)
             )
@@ -211,28 +214,28 @@ async def load_office(db, tenant_id: uuid.UUID) -> OfficeSource:
         for video in await db.scalars(
             select(PortfolioVideo).where(PortfolioVideo.tenant_id == tenant_id)
         ):
-            office.portfolio_ids |= {video.file_id, video.poster_file_id}
-    return office
+            tenant.portfolio_ids |= {video.file_id, video.poster_file_id}
+    return tenant
 
 
 # -- the walk ----------------------------------------------------------------------
 
 
-async def plan_office(storage, office: OfficeSource) -> Plan:
+async def plan_tenant(storage, tenant: TenantSource) -> Plan:
     plan = Plan()
-    for project in office.projects:
+    for project in tenant.projects:
         plan.projects[project.project_id] = project.name
         await _plan_project(storage, plan, project)
     await _plan_flat(
-        storage, plan, FilePurpose.LOGO, "Marca", office.brand_folder_id, office.logo_ids
+        storage, plan, FilePurpose.LOGO, "Marca", tenant.brand_folder_id, tenant.logo_ids
     )
     await _plan_flat(
         storage,
         plan,
         FilePurpose.PORTFOLIO,
         "Portfólio",
-        office.portfolio_folder_id,
-        office.portfolio_ids,
+        tenant.portfolio_folder_id,
+        tenant.portfolio_ids,
     )
     return plan
 
@@ -248,8 +251,14 @@ async def _list(storage, plan: Plan, folder: str, where: str) -> list[StorageIte
 async def _plan_project(storage, plan: Plan, project: ProjectSource) -> None:
     stage_folders = {s.folder_id for s in project.stages if s.folder_id}
     cover_folder = project.cover_folder_id
+    # The folders in the project's folder, as the page reads them: a stage's
+    # folder elsewhere isn't shown. None: the project's folder couldn't be read.
+    children: set[str] | None = set()
     if project.folder_id:
-        for item in await _list(storage, plan, project.folder_id, project.name) or []:
+        listed = await _list(storage, plan, project.folder_id, project.name)
+        children = None if listed is None else set()
+        for item in listed or []:
+            children.add(item.id)
             if item.is_folder and item.name == COVER_FOLDER and cover_folder is None:
                 cover_folder = item.id  # the folder covers.py makes, its id not kept
             if item.id in stage_folders or item.id == cover_folder:
@@ -261,8 +270,14 @@ async def _plan_project(storage, plan: Plan, project: ProjectSource) -> None:
             )
             plan.skipped.append(Skipped(project.name, item.name, reason))
     for stage in project.stages:
-        if stage.folder_id:
+        if not stage.folder_id:
+            continue
+        if children is None:
+            plan.skipped.append(Skipped(project.name, stage.title, SkipReason.UNREADABLE))
+        elif stage.folder_id in children:
             await _plan_stage(storage, plan, project, stage)
+        else:
+            plan.skipped.append(Skipped(project.name, stage.title, SkipReason.OUTSIDE_PROJECT))
     await _plan_flat(
         storage,
         plan,
@@ -417,7 +432,8 @@ def _plan_documents(
     documents = versions.group(kept)
     planned: dict[int, PlannedFile] = {}
     for document in documents:
-        name, extension = _name_of(document)
+        raw = _raw_name(document)
+        name, extension, cut = _split(raw)
         file = PlannedFile(
             FilePurpose.PROJECT,
             name,
@@ -429,6 +445,7 @@ def _plan_documents(
             hidden=archived,
             archived=archived,
             where=f"{where} / {section.name}" if section else where,
+            renamed_from=raw if cut else None,
         )
         planned[id(document)] = file
         plan.files.append(file)
@@ -476,7 +493,7 @@ def _plan_single(plan, purpose, where, item, project_id, archived) -> None:
         reason = SkipReason.SHORTCUT if item.is_shortcut else SkipReason.GOOGLE_FORMAT
         plan.skipped.append(Skipped(where, item.name, reason))
         return
-    name, extension = _split(item.name)
+    name, extension, cut = _split(item.name)
     plan.files.append(
         PlannedFile(
             purpose,
@@ -486,6 +503,7 @@ def _plan_single(plan, purpose, where, item, project_id, archived) -> None:
             project_id=project_id,
             archived=archived,
             where=where,
+            renamed_from=item.name if cut else None,
         )
     )
 
@@ -493,21 +511,23 @@ def _plan_single(plan, purpose, where, item, project_id, archived) -> None:
 # -- names into rows -----------------------------------------------------------------
 
 
-def _split(name: str) -> tuple[str, str]:
+def _split(name: str) -> tuple[str, str, bool]:
     """Name and extension as `files` keeps them: the extension as the page reads
-    it (versions), lowercase, if it fits the table's rule; else part of the name."""
+    it (versions), lowercase, if it fits the table's rule; else part of the name.
+    The last value says whether the name had to be cut (or filled in) to fit."""
     named = versions.parse(name)
     stem = name[: len(name) - len(named.extension)] if named.extension else name
     extension = named.extension[1:].lower()
     if not (extension.isascii() and extension.isalnum()):
         stem, extension = name, ""
-    return _fit(stem, FILE_NAME_MAX, "Arquivo"), extension
+    fitted = _fit(stem, FILE_NAME_MAX, "Arquivo")
+    return fitted, extension, fitted != stem.strip()
 
 
-def _name_of(document: versions.Document) -> tuple[str, str]:
+def _raw_name(document: versions.Document) -> str:
     if document.numbered and not document.clash:  # "Planta v3.pdf" is "Planta.pdf"
-        return _split(document.named.base + document.named.extension)
-    return _split(versions.shown_name(document.current))
+        return document.named.base + document.named.extension
+    return versions.shown_name(document.current)
 
 
 def _versions_of(document: versions.Document) -> list[PlannedVersion]:
@@ -531,12 +551,16 @@ def _settle_sections(sections: list[PlannedSection]) -> None:
     second becomes "Plantas (2)"."""
     taken: set[str] = set()
     for section in sections:
-        section.name = _fit(section.name, SECTION_NAME_MAX, "Seção")
+        fitted = _fit(section.name, SECTION_NAME_MAX, "Seção")
+        if fitted != section.name.strip():
+            section.renamed_from = section.name
+        section.name = fitted
         if section.hidden:
             continue
         name = _free(section.name, taken, SECTION_NAME_MAX)
         if name != section.name:
-            section.renamed_from, section.name = section.name, name
+            section.renamed_from = section.renamed_from or section.name
+            section.name = name
         taken.add(name)
 
 
@@ -551,7 +575,8 @@ def settle_names(plan: Plan) -> None:
         names = {n for n, e in place if e == file.extension}
         name = _free(file.name, names, FILE_NAME_MAX)
         if name != file.name:
-            file.renamed_from, file.name = file.shown, name
+            file.renamed_from = file.renamed_from or file.shown
+            file.name = name
         place.add((name, file.extension))
 
 
@@ -570,11 +595,11 @@ def _free(name: str, taken: set[str], limit: int) -> str:
 # -- the report ---------------------------------------------------------------------
 
 
-def report(plan: Plan, office: str, copying: bool = False) -> str:
+def report(plan: Plan, tenant: str, copying: bool = False) -> str:
     header = (
-        f"Escritório {office}: o que vai para o R2 (a cópia segue abaixo)."
+        f"Escritório {tenant}: o que vai para o R2 (a cópia segue abaixo)."
         if copying
-        else f"Escritório {office}: o que a mudança para o R2 faria (nada foi escrito)."
+        else f"Escritório {tenant}: o que a mudança para o R2 faria (nada foi escrito)."
     )
     lines = [header, ""]
     by_project: dict[uuid.UUID | None, list[PlannedFile]] = defaultdict(list)
@@ -627,27 +652,27 @@ def _mb(size: int) -> str:
 # -- the command --------------------------------------------------------------------
 
 
-async def read_office(sessionmaker, slug: str, settings: Settings, google):
-    """The office's file store and what the database knows of its files, scoped to
-    the office (row-level security, and each query names it), so another office's
+async def read_tenant(sessionmaker, slug: str, settings: Settings, google):
+    """The tenant's file store and what the database knows of its files, scoped to
+    the tenant (row-level security, and each query names it), so another tenant's
     rows never come in. Holds no transaction afterwards, while Drive is walked."""
     async with sessionmaker() as db:
         tenant_id = await db.scalar(select(Tenant.id).where(Tenant.slug == slug))
         if tenant_id is None:
-            raise SystemExit(f"no office {slug!r}")
-        # The office applies from the next transaction on (row-level security
-        # hides every office's rows from one begun without it).
+            raise SystemExit(f"no tenant {slug!r}")
+        # The tenant applies from the next transaction on (row-level security
+        # hides every tenant's rows from one begun without it).
         await db.rollback()
         scope_to_tenant(db.sync_session, tenant_id)
         connection = await db.scalar(
             select(StorageConnection).where(StorageConnection.tenant_id == tenant_id)
         )
         if connection is None:
-            raise SystemExit(f"office {slug!r} has no file store connected")
+            raise SystemExit(f"tenant {slug!r} has no file store connected")
         storage = storage_for(connection, settings, google)
-        office = await load_office(db, tenant_id)
+        tenant = await load_tenant(db, tenant_id)
         await db.rollback()
-    return tenant_id, storage, office
+    return tenant_id, storage, tenant
 
 
 async def run(slug: str, settings: Settings, copy: bool = False) -> str:
@@ -664,12 +689,12 @@ async def run(slug: str, settings: Settings, copy: bool = False) -> str:
         async with httpx2.AsyncClient(timeout=60) as http:
             google = GoogleDriveStorage(ServerIdentity(), http)
             sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
-            tenant_id, storage, office = await read_office(sessionmaker, slug, settings, google)
-            plan = await plan_office(storage, office)
+            tenant_id, storage, tenant = await read_tenant(sessionmaker, slug, settings, google)
+            plan = await plan_tenant(storage, tenant)
             settle_names(plan)
             text = report(plan, slug, copying=store is not None)
             if store is not None:
-                copied = await copy_office(plan, storage, store, sessionmaker, tenant_id)
+                copied = await copy_tenant(plan, storage, store, sessionmaker, tenant_id)
                 text = "\n".join([text, *copied.lines()])
     finally:
         await engine.dispose()
@@ -678,12 +703,12 @@ async def run(slug: str, settings: Settings, copy: bool = False) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("office", help="the office's slug")
+    parser.add_argument("tenant", help="the tenant's slug")
     how = parser.add_mutually_exclusive_group(required=True)
     how.add_argument("--dry-run", action="store_true", help="walk and report, write nothing")
     how.add_argument("--copy", action="store_true", help="copy into R2 and write the tables")
     args = parser.parse_args(argv)
-    print(asyncio.run(run(args.office, Settings(), copy=args.copy)))
+    print(asyncio.run(run(args.tenant, Settings(), copy=args.copy)))
     return 0
 
 

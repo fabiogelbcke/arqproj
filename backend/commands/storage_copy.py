@@ -1,4 +1,4 @@
-"""Moving an office's files to R2: the copy (A50, plan section 15, phase 2).
+"""Moving a tenant's files to R2: the copy (A50, plan section 15, phase 2).
 
 Takes the dry run's plan (`migrate_storage`) and makes it real: the rows in
 `file_sections`, `files`, `file_versions` and `file_comparisons`, and each
@@ -8,7 +8,7 @@ row is written first, unready; it is marked ready only once its bytes are in
 and checked. Runs again and again with the same result: a file is found again
 by its Drive ids, its row brought up to date with Drive, and only versions not
 yet ready are copied. Read-only on Drive. Writes as the app's login, scoped to
-the office.
+the tenant.
 
 References elsewhere (comments, share links, covers, logos, portfolio) are not
 rewritten here: their new columns wait on a naming decision (plan section 24).
@@ -69,7 +69,7 @@ async def _scoped(sessionmaker: Callable, tenant_id: uuid.UUID):
         yield db
 
 
-async def copy_office(
+async def copy_tenant(
     plan: Plan, drive, store: ObjectStore, sessionmaker: Callable, tenant_id: uuid.UUID
 ) -> Copied:
     done = Copied()

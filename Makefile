@@ -105,9 +105,9 @@ staff: ## Staff account + invite link: make staff TENANT=alinea EMAIL=you@x.com 
 	@test -n "$(TENANT)" -a -n "$(EMAIL)" -a -n "$(NAME)" || { echo "Usage: make staff TENANT=alinea EMAIL=you@x.com NAME=You [ROLE=owner] [ENV=staging|production]"; exit 2; }
 	$(call on_database,uv run python -m backend.commands.staff add --tenant "$(TENANT)" --email "$(EMAIL)" --name "$(NAME)" --role "$(or $(ROLE),member)")
 
-migrate-storage: ## Report what moving an office's files to R2 would make (COPY=1: copy them, writing the tables): make migrate-storage OFFICE=alinea [COPY=1] [ENV=staging|production]
-	@test -n "$(OFFICE)" || { echo "Usage: make migrate-storage OFFICE=alinea [COPY=1] [ENV=staging|production]"; exit 2; }
-	$(call on_database,uv run python -m backend.commands.migrate_storage "$(OFFICE)" $(if $(COPY),--copy,--dry-run))
+migrate-storage: ## Report what moving an office's files to R2 would make (COPY=1: copy them, writing the tables): make migrate-storage TENANT=alinea [COPY=1] [ENV=staging|production]
+	@test -n "$(TENANT)" || { echo "Usage: make migrate-storage TENANT=alinea [COPY=1] [ENV=staging|production]"; exit 2; }
+	$(call on_database,uv run python -m backend.commands.migrate_storage "$(TENANT)" $(if $(COPY),--copy,--dry-run))
 
 owner-link: ## One-time owner signup: make owner-link TENANT=alinea [DAYS=7] [ENV=staging|production]
 	@test -n "$(TENANT)" || { echo "Usage: make owner-link TENANT=alinea [DAYS=7] [ENV=staging|production]"; exit 2; }
