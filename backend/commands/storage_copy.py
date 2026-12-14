@@ -8,8 +8,8 @@ computed for the object). A version's
 row is written first, unready; it is marked ready only once its bytes are in
 and checked. Runs again and again with the same result: a file is found again
 by its Drive ids, its row brought up to date with Drive, and only versions not
-yet ready are copied. Read-only on Drive. Writes as the app's login, scoped to
-the tenant.
+yet ready are copied. Read-only on Drive. Writes as the owner login, as every
+admin command does, always naming the tenant.
 
 References elsewhere (comments, share links, covers, logos, portfolio) are not
 rewritten here: their new columns wait on a naming decision (plan section 24).
@@ -103,7 +103,12 @@ async def copy_tenant(
             continue
         files[id(planned)] = file_id
         for version_id, size, item in ready:
-            if await _changed(store, tenant_id, version_id, size, item):
+            try:
+                changed = await _changed(store, tenant_id, version_id, size, item)
+            except StorageError:  # logged by the store; this run moves on
+                done.failed.append(f"{label} ({item.name}: armazenamento indisponível)")
+                continue
+            if changed:
                 pending.append((version_id, item))
                 done.changed += 1
             else:
@@ -367,9 +372,9 @@ async def _copy_version(item, version_id, drive, store, sessionmaker, tenant_id)
     copy that didn't match, the unready row is replaced by a fresh one, with a
     new id and so a new key."""
     for _attempt in range(2):
-        if await store.size_of(version_key(tenant_id, version_id)) is not None:
-            version_id = await _fresh_row(version_id, sessionmaker, tenant_id)
         try:
+            if await store.size_of(version_key(tenant_id, version_id)) is not None:
+                version_id = await _fresh_row(version_id, sessionmaker, tenant_id)
             download = await drive.download(item)
             try:
                 stored = await store.put(

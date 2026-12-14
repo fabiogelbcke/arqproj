@@ -1,5 +1,5 @@
 """The move to Unio's bucket, the copy (A50, phase 2): the plan made real in the tables and
-the bucket, checked, as the app's login, and the same however often it runs."""
+the bucket, checked, as the owner login, and the same however often it runs."""
 
 import dataclasses
 import hashlib
@@ -20,7 +20,7 @@ from backend.commands.migrate_storage import (
 from backend.commands.storage_copy import copy_tenant
 from backend.files.models import File, FileComparison, FileSection, FileVersion
 from backend.projects.models import ProjectStage
-from backend.storage.base import StorageItem
+from backend.storage.base import StorageError, StorageItem, StorageProblem
 from backend.storage.memory import MemoryStorage
 from backend.storage.objects import ObjectStore, version_key
 from backend.tests.test_object_store import BUCKET, FakeBucket, no_wait, token
@@ -287,6 +287,25 @@ async def test_a_key_already_written_is_never_written_again(db_session, store, j
     again = await db_session.scalar(select(FileVersion).where(FileVersion.drive_id == "sala"))
     assert again.id != version.id
     assert written == [version_key(tenant.id, again.id)]
+
+
+async def test_the_bucket_failing_is_reported_per_file_not_a_crash(db_session, store, jardim):
+    """A Cloud Storage error while checking or copying a version (after the
+    store's own retries) lands in the report's failures; the run carries on."""
+    d = drive()
+
+    async def unavailable(*_args):
+        raise StorageError(StorageProblem.UNAVAILABLE, "Google says no")
+
+    store.size_of = unavailable
+    done = await copy(db_session, store, d, jardim)
+    assert done.copied == 0 and len(done.failed) == 5
+    del store.size_of
+    await copy(db_session, store, d, jardim)  # copied now
+    store.stat = unavailable
+    done = await copy(db_session, store, d, jardim)
+    assert done.already == 0 and len(done.failed) == 5
+    assert all("armazenamento indisponível" in line for line in done.failed)
 
 
 async def test_a_file_put_in_drives_trash_since_is_archived(db_session, store, jardim):
