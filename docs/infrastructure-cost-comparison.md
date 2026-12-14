@@ -171,7 +171,8 @@ writes, 50,000 reads and 100 GB of downloads from North America each month, in
 Measured downloads are about 0.2 GB a month (PostHog `file_transfer`, Nov–Dec
 2026), well inside the free 100 GB. Cloudflare R2 ($0.015 per GB-month, free
 downloads) was the first choice; see the changelog for why it changed.
-Browsers upload to and download from the bucket directly through signed links, so
+Browsers upload to and download from the bucket directly, through upload
+sessions and signed links the app starts after its checks, so
 most file bytes no longer count as Cloud Run outbound transfer or request time;
 "Baixar tudo" zips and the portfolio's resized photos still pass through it. At
 today's size the bill is close to zero; storage becomes the cost that grows

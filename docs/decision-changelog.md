@@ -36,7 +36,8 @@ resumable upload sessions that the browser sends to. That identity may create
 and read objects but not delete them, and Cloud Storage needs delete permission
 to overwrite, so every key is written once; soft delete keeps anything deleted
 restorable for 30 days, in place of R2's rule. Copies are checked against the
-MD5 Cloud Storage records for each object, whatever its size. `file_store`
+MD5 Cloud Storage records for each object, whatever its size (each is written
+in one upload, never composed). `file_store`
 becomes `drive` or `bucket` (migration 0062), so a later change of provider
 needs no schema change. The privacy policy says Google Cloud, not Cloudflare.
 

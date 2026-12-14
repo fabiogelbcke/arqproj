@@ -1751,7 +1751,9 @@ session's address; the browser sends the bytes straight to the bucket, so nothin
 passes through Cloud Run. At most 500 MB a file (100 MB on Drive). The browser
 sends in pieces and can ask the session how much arrived, so an interrupted upload
 resumes where it stopped, as Google's resumable uploads to Drive do today. A
-session's address works for a week and writes only its own object. When the
+session's address works for a week and writes only its own object. The app
+starts it with the page's origin, which Cloud Storage requires before a browser
+may send to it. When the
 browser reports success, the app checks the object's size, sets the version's
 `ready_at` (pages show ready versions only) and records the "file published"
 event (A28) then and there. That event is what the maintenance pass's scan of
@@ -1768,9 +1770,13 @@ are free, then $0.12 a GB; both offices together downloaded about 0.2 GB a month
 in Nov–Dec 2026. Portfolio videos, streamed through the app today (A45), are
 fetched from the bucket the same way. Object keys carry no
 name, so each signed link sets the download's file name. The app signs through Google's
-signing API as its own identity, with no private key of its own. Links are signed
-for fixed time windows, so within one a page gets the same link, the browser
-reuses a thumbnail it already has, and the app doesn't call the signing API
+signing API as its own identity, with no private key of its own, so each
+signature is a call to Google. A page therefore doesn't sign its thumbnails up
+front: it points them at app addresses that check access and redirect to a
+signed link, so the browser fetches them as they come into view and a page with
+many files doesn't wait for many signatures. Links are signed for fixed time
+windows and kept per instance, so within one a page gets the same link, the
+browser reuses a thumbnail it already has, and the app doesn't call Google
 again. Signed links show `storage.googleapis.com`: they don't work on our own
 domain. The bucket needs a CORS rule for browser uploads (approved by Fabio with
 the bucket, 14 Dec 2026). Portfolio photos keep going
@@ -1944,7 +1950,8 @@ the same result however often it runs. Per office:
    so there should be no Google Docs, Sheets, Slides or shortcuts: anything
    other than a plain file or folder is listed in the report and not copied.
 4. **Verify** each copy: its size, Drive's MD5 against the MD5 Cloud Storage
-   records for the object, and a SHA-256 computed while streaming. A mismatch is
+   records for the object (each is written in one upload, never composed from
+   parts, so it always has one), and a SHA-256 computed while streaming. A mismatch is
    copied again, then reported if it still fails.
 5. **Fill the new references** from the Drive IDs in the tables above (comments,
    share links, events, covers, logos, portfolio). The Drive ID stays in
@@ -2021,7 +2028,8 @@ waits until there are none.
 | Version grouping changes (names that looked like one document) | The page's own rules; dry-run report reviewed per office before the switch |
 | PDF thumbnails missing or slow | File-type icon until the thumbnail exists; a backfill for migrated files |
 | A signed link shared outside | Download links expire in minutes, after the app's access check; an upload session writes only its own object, which no page shows until the app marks its version ready |
-| Files deleted from the bucket by a bug or a mistake, once it is the only copy | Delete protection (Fabio, 14 Dec 2026), set up with the bucket before the first switch: the app's identity may create and read objects but not delete them, and Cloud Storage needs delete permission to overwrite, so every key is written once (a copy that fails its check is written again under a new version id; a thumbnail is never remade under its key). Soft delete keeps anything deleted, by an operator say, restorable for 30 days |
+| Files deleted from the bucket by a bug or a mistake, once it is the only copy | Delete protection (Fabio, 14 Dec 2026), set up with the bucket before the first switch: the app's identity may create and read objects but not delete them, and Cloud Storage needs delete permission to overwrite, so every key is written once (a copy that fails its check is written again under a new version id; a thumbnail job that runs again skips the sizes already written, and a
+thumbnail is never remade under its key). Soft delete keeps anything deleted, by an operator say, restorable for 30 days |
 
 **Rollback:** setting the office's `file_store` back to `drive` returns it to
 reading its Drive folder as it was at the switch, plus what the backup copied:

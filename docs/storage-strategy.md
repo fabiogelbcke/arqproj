@@ -104,10 +104,13 @@ API means the code isn't tied to Cloudflare. Pay attention to:
 - Storage grows forever unless there's a retention policy: archived projects,
   older versions.
 
-Decided 14 Dec 2026 (A50): Google Cloud Storage in `us-east1`, not R2. Measured
-downloads are about 0.2 GB a month, inside Google's 100 GB of free downloads from
-US regions, so the two cost about the same; Google needs no access keys and keeps
-deleted files restorable. See the [changelog](decision-changelog.md).
+Decided since (A50): every office's files move to our own storage (9 Dec 2026),
+and to Google Cloud Storage in `us-east1`, not R2 (14 Dec 2026). The table's
+Google row is priced for São Paulo and 20 GB of downloads; in `us-east1`, with
+the measured downloads (about 0.2 GB a month, inside Google's 100 GB a month
+free), 100 GB costs about US$1.90 a month against R2's US$1.35. Google needs no
+access keys and keeps deleted files restorable. The recommendation below
+predates A50. See the [changelog](decision-changelog.md).
 
 ### What we'd gain
 
