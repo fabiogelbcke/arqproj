@@ -1779,7 +1779,11 @@ windows and kept per instance, so within one a page gets the same link, the
 browser reuses a thumbnail it already has, and the app doesn't call Google
 again. Signed links show `storage.googleapis.com`: they don't work on our own
 domain. The bucket needs a CORS rule for browser uploads (approved by Fabio with
-the bucket, 14 Dec 2026). Portfolio photos keep going
+the bucket, 14 Dec 2026), and the pages' Content-Security-Policy must allow
+`https://storage.googleapis.com` where they reach it: `connect-src` for uploads,
+`img-src` for thumbnails (checked again after the app's redirect) and
+`media-src` for videos, in the painel, client and share pages
+(`backend/web/painel.py`) and the portfolio page (`portfolio_page.py`). Portfolio photos keep going
 through the app's resize path and the CDN cache.
 
 **Thumbnails.** Drive makes previews today, PDFs included; Cloud Storage makes none. The app
@@ -1964,6 +1968,9 @@ idempotent, so it can be stopped, resumed and run again just before the switch;
 throttled and retried within Drive's limits, one office at a time; and runs on
 staging, with a copy of real offices' structures, before production. Two offices
 with a few projects each are small enough to run it from a developer's machine.
+There it writes to the bucket with that person's own Google credentials
+(application default credentials), not the app's identity; it only creates and
+reads objects, never writing over a key.
 
 #### Phase 3: the switch, one evening per office
 
@@ -2028,8 +2035,7 @@ waits until there are none.
 | Version grouping changes (names that looked like one document) | The page's own rules; dry-run report reviewed per office before the switch |
 | PDF thumbnails missing or slow | File-type icon until the thumbnail exists; a backfill for migrated files |
 | A signed link shared outside | Download links expire in minutes, after the app's access check; an upload session writes only its own object, which no page shows until the app marks its version ready |
-| Files deleted from the bucket by a bug or a mistake, once it is the only copy | Delete protection (Fabio, 14 Dec 2026), set up with the bucket before the first switch: the app's identity may create and read objects but not delete them, and Cloud Storage needs delete permission to overwrite, so every key is written once (a copy that fails its check is written again under a new version id; a thumbnail job that runs again skips the sizes already written, and a
-thumbnail is never remade under its key). Soft delete keeps anything deleted, by an operator say, restorable for 30 days |
+| Files deleted from the bucket by a bug or a mistake, once it is the only copy | Delete protection (Fabio, 14 Dec 2026), set up with the bucket before the first switch: the app's identity may create and read objects but not delete them, and Cloud Storage needs delete permission to overwrite, so every key is written once (a copy that fails its check is written again under a new version id; a thumbnail job that runs again skips the sizes already written, and a thumbnail is never remade under its key). Soft delete keeps anything deleted, by an operator say, restorable for 30 days |
 
 **Rollback:** setting the office's `file_store` back to `drive` returns it to
 reading its Drive folder as it was at the switch, plus what the backup copied:
