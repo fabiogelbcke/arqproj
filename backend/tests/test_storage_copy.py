@@ -390,6 +390,9 @@ async def test_content_replaced_in_drive_since_is_copied_again(db_session, store
     assert again.id != first.id
     assert await stored_bytes(store, again.object_key) == b"planta 1, revista"
     assert await stored_bytes(store, first.object_key) == b"planta 1"  # written once, kept
+    assert again.size == len(b"planta 1, revista")
+    done = await copy(db_session, store, d, jardim)  # and settled: nothing more to do
+    assert (done.changed, done.copied, done.already) == (0, 0, 5)
 
 
 async def test_content_of_the_same_size_is_compared_by_md5(db_session, store, jardim):
@@ -403,3 +406,15 @@ async def test_content_of_the_same_size_is_compared_by_md5(db_session, store, ja
     d._content["sala"] = b"SALA"
     done = await copy(db_session, store, d, jardim)
     assert (done.changed, done.already) == (1, 4)
+
+
+async def test_a_version_renumbered_in_drive_is_reported(db_session, store, jardim):
+    """ "Planta v2.pdf" renamed "Planta v3.pdf": the row keeps its number and the
+    document is listed for a person, rather than reported as copied."""
+    d = drive()
+    await copy(db_session, store, d, jardim)
+    d._items["pl2"] = dataclasses.replace(d._items["pl2"], name="Planta v3.pdf")
+    done = await copy(db_session, store, d, jardim)
+    assert any("renumerada" in line and "Planta.pdf" in line for line in done.failed)
+    version = await db_session.scalar(select(FileVersion).where(FileVersion.drive_id == "pl2"))
+    assert version.number == 2

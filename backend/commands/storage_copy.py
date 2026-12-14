@@ -94,6 +94,9 @@ async def copy_tenant(
         except Regrouped:
             done.failed.append(f"{label} (versões agora agrupadas de outro jeito no Drive)")
             continue
+        except Renumbered:
+            done.failed.append(f"{label} (versão renumerada no Drive desde a cópia)")
+            continue
         files[id(planned)] = file_id
         for version_id, size, item in ready:
             if await _changed(store, tenant_id, version_id, size, item):
@@ -153,6 +156,10 @@ async def _write_sections(plan: Plan, sessionmaker, tenant_id) -> dict[int, uuid
     return ids
 
 
+class Renumbered(Exception):
+    """A version copied before now carries another number in Drive."""
+
+
 class Regrouped(Exception):
     """Drive's names now group versions written as different files: left for a
     person to look at rather than merged."""
@@ -185,6 +192,10 @@ async def _write_file(
         # other way round): left for a person rather than merged or split here.
         if len(owners) > 1 or owners & contested:
             raise Regrouped
+        # A version renamed in Drive to another number ("Planta v2" now "v3"):
+        # left for a person, as the numbers of a file's rows never change here.
+        if any(known[d].number != v.number for d, v in by_drive.items() if d in known):
+            raise Renumbered
         if known:
             file = await db.get(File, next(iter(known.values())).file_id)
         if file is None:
@@ -369,7 +380,12 @@ async def _copy_version(item, version_id, drive, store, sessionmaker, tenant_id)
                 await db.execute(
                     update(FileVersion)
                     .where(FileVersion.tenant_id == tenant_id, FileVersion.id == version_id)
-                    .values(sha256=stored.sha256, ready_at=func.now())
+                    .values(
+                        sha256=stored.sha256,
+                        size=stored.size,
+                        content_type=item.mime_type,
+                        ready_at=func.now(),
+                    )
                 )
                 await db.commit()
             return True
