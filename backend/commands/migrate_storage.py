@@ -5,7 +5,7 @@ tenant's Drive and reports what the move would make, writing nothing anywhere:
 the files, their versions, sections, before-and-after pairs, covers, logos and
 portfolio media, what would be renamed to fit the new rules, and what would not
 be copied and why. `--copy` then makes it real (`storage_copy`): the rows, and
-each version's bytes in R2, checked; it can be run again and again.
+each version's bytes in the bucket, checked; it can be run again and again.
 
 The names become rows by the page's own rules: what a stage shows is
 `stage_groups` (the page's listing), versions are `versions.group`, pairs are
@@ -50,7 +50,7 @@ from backend.storage.base import StorageError, StorageItem
 from backend.storage.connections import storage_for
 from backend.storage.google import GoogleDriveStorage, ServerIdentity
 from backend.storage.models import StorageConnection
-from backend.storage.objects import ObjectStore, R2Settings
+from backend.storage.objects import ObjectStore
 from backend.tenancy.models import Tenant
 from backend.web.covers import COVER_FOLDER
 from backend.web.page_files import INLINE_IMAGES, stage_groups
@@ -676,17 +676,16 @@ async def read_tenant(sessionmaker, slug: str, settings: Settings, google):
 
 
 async def run(slug: str, settings: Settings, copy: bool = False) -> str:
-    """The dry run's report; with `copy`, then the copy into R2 and its report."""
-    store = None
-    if copy:
-        r2 = R2Settings.from_settings(settings)
-        if r2 is None:
-            raise SystemExit("--copy needs the R2 settings (R2_ACCOUNT_ID, R2_BUCKET, ...)")
-        store = ObjectStore.for_r2(r2)
+    """The dry run's report; with `copy`, then the copy into the bucket and its
+    report. The bucket is written as the person running this (their application
+    default credentials), never over a key already written."""
+    if copy and not settings.files_bucket:
+        raise SystemExit("--copy needs FILES_BUCKET, the environment's bucket")
     # The owner login, as every admin command (`make ... ENV=staging` sets only it).
     engine = create_async_engine(settings.migration_database_url)
     try:
         async with httpx2.AsyncClient(timeout=60) as http:
+            store = await ObjectStore.for_bucket(http, settings.files_bucket) if copy else None
             google = GoogleDriveStorage(ServerIdentity(), http)
             sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
             tenant_id, storage, tenant = await read_tenant(sessionmaker, slug, settings, google)
@@ -706,7 +705,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("tenant", help="the tenant's slug")
     how = parser.add_mutually_exclusive_group(required=True)
     how.add_argument("--dry-run", action="store_true", help="walk and report, write nothing")
-    how.add_argument("--copy", action="store_true", help="copy into R2 and write the tables")
+    how.add_argument(
+        "--copy", action="store_true", help="copy into the bucket and write the tables"
+    )
     args = parser.parse_args(argv)
     print(asyncio.run(run(args.tenant, Settings(), copy=args.copy)))
     return 0

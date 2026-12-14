@@ -1,14 +1,12 @@
-"""The move to R2's copy (A50, phase 2): the plan made real in the tables and
+"""The move to Unio's bucket, the copy (A50, phase 2): the plan made real in the tables and
 the bucket, checked, as the app's login, and the same however often it runs."""
 
 import dataclasses
 import hashlib
-import os
 import uuid
 
-import boto3
+import httpx2
 import pytest
-from moto import mock_aws
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,27 +20,22 @@ from backend.commands.migrate_storage import (
 from backend.commands.storage_copy import copy_tenant
 from backend.files.models import File, FileComparison, FileSection, FileVersion
 from backend.projects.models import ProjectStage
-from backend.storage import objects
 from backend.storage.base import StorageItem
 from backend.storage.memory import MemoryStorage
 from backend.storage.objects import ObjectStore, version_key
+from backend.tests.test_object_store import BUCKET, FakeBucket, no_wait, token
 from backend.tests.test_project_models import add_project
 from backend.tests.test_tenancy_models import add_tenant
 
 pytestmark = pytest.mark.anyio
 
-BUCKET = "unio-test"
 PDF, JPEG = "application/pdf", "image/jpeg"
 
 
 @pytest.fixture
-def store():
-    os.environ.setdefault("AWS_ACCESS_KEY_ID", "test")
-    os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "test")
-    with mock_aws():
-        client = boto3.client("s3", region_name="us-east-1", config=objects.CLIENT_CONFIG)
-        client.create_bucket(Bucket=BUCKET)
-        yield ObjectStore(client, BUCKET)
+async def store():
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(FakeBucket())) as client:
+        yield ObjectStore(client, token, BUCKET, sleep=no_wait)
 
 
 @pytest.fixture

@@ -1,9 +1,10 @@
-"""Moving a tenant's files to R2: the copy (A50, plan section 15, phase 2).
+"""Moving a tenant's files to Unio's bucket: the copy (A50, plan section 15, phase 2).
 
 Takes the dry run's plan (`migrate_storage`) and makes it real: the rows in
 `file_sections`, `files`, `file_versions` and `file_comparisons`, and each
-version's bytes in R2, streamed from Drive and checked (size, Drive's MD5
-against the bytes that went through, R2's own checks on arrival). A version's
+version's bytes in the bucket, streamed from Drive and checked (size, Drive's
+MD5 against the bytes that went through and against the MD5 Cloud Storage
+computed for the object). A version's
 row is written first, unready; it is marked ready only once its bytes are in
 and checked. Runs again and again with the same result: a file is found again
 by its Drive ids, its row brought up to date with Drive, and only versions not
@@ -28,7 +29,7 @@ from sqlalchemy.exc import IntegrityError
 from backend.db.isolation import scope_to_tenant
 from backend.files.models import File, FileComparison, FileSection, FileVersion
 from backend.storage.base import StorageError, StorageItem
-from backend.storage.objects import ObjectStore, version_key
+from backend.storage.objects import AlreadyWritten, ObjectStore, version_key
 
 if TYPE_CHECKING:  # the plan's module runs the copy: no import at run time
     from backend.commands.migrate_storage import Plan, PlannedFile, PlannedSection
@@ -36,20 +37,20 @@ if TYPE_CHECKING:  # the plan's module runs the copy: no import at run time
 
 @dataclass
 class Copied:
-    copied: int = 0  # versions whose bytes went into R2 in this run
+    copied: int = 0  # versions whose bytes went into the bucket in this run
     changed: int = 0  # of those, versions whose content changed in Drive since
     already: int = 0  # versions ready from an earlier run
     bytes: int = 0
     failed: list[str] = field(default_factory=list)
     archived: list[str] = field(default_factory=list)  # gone from Drive since a run
-    # Versions gone from Drive since a run, still in R2: for a person to look at.
+    # Versions gone from Drive since a run, still in the bucket: for a person to look at.
     attention: list[str] = field(default_factory=list)
 
     def lines(self) -> list[str]:
         lines = [
             "",
             f"Copiadas agora: {self.copied} versões, {self.bytes / 1_000_000:.1f} MB.",
-            f"Já no R2 de antes: {self.already} versões.",
+            f"Já copiadas antes: {self.already} versões.",
         ]
         if self.changed:
             lines.append(
@@ -62,7 +63,10 @@ class Copied:
             lines += ["", "Arquivados (apagados do Drive desde a última cópia):"]
             lines += [f"  {line}" for line in self.archived]
         if self.attention:
-            lines += ["", "Versões apagadas do Drive que continuam no R2 (verificar):"]
+            lines += [
+                "",
+                "Versões apagadas do Drive que continuam no armazenamento da Unio (verificar):",
+            ]
             lines += [f"  {line}" for line in self.attention]
         return lines
 
@@ -357,11 +361,11 @@ async def _archive_vanished(plan: Plan, sessionmaker, tenant_id, done: Copied) -
 
 
 async def _copy_version(item, version_id, drive, store, sessionmaker, tenant_id) -> bool:
-    """Streams the version from Drive into R2 and checks it; tried twice. Marks
-    the row ready only when the bytes are in and match. A key is written once
-    (the bucket's lock blocks overwriting, A50): when something is already
-    there, from a stopped run or a copy that didn't match, the unready row is
-    replaced by a fresh one, with a new id and so a new key."""
+    """Streams the version from Drive into the bucket and checks it; tried twice.
+    Marks the row ready only when the bytes are in and match. A key is written
+    once (nobody may overwrite, A50): when something is already there, from a
+    copy that didn't match, the unready row is replaced by a fresh one, with a
+    new id and so a new key."""
     for _attempt in range(2):
         if await store.size_of(version_key(tenant_id, version_id)) is not None:
             version_id = await _fresh_row(version_id, sessionmaker, tenant_id)
@@ -373,7 +377,7 @@ async def _copy_version(item, version_id, drive, store, sessionmaker, tenant_id)
                 )
             finally:
                 await download.aclose()
-        except StorageError:
+        except (StorageError, AlreadyWritten):  # taken meanwhile: the next try moves on
             continue
         if _matches(item, stored):
             async with _scoped(sessionmaker, tenant_id) as db:
@@ -425,16 +429,15 @@ async def _fresh_row(version_id, sessionmaker, tenant_id) -> uuid.UUID:
 async def _changed(store, tenant_id, version_id, size, item: StorageItem) -> bool:
     """Whether a version copied before differs from Drive's now (its content
     replaced under the same Drive file): by size, and by Drive's MD5 against
-    R2's record of the object where it went up in one piece."""
+    the MD5 Cloud Storage keeps for the object."""
     if item.size is not None and item.size != size:
         return True
-    found = await store.head(version_key(tenant_id, version_id))
+    found = await store.stat(version_key(tenant_id, version_id))
     if found is None:
         return True  # the object is gone: copy it again
-    stored_size, etag = found
-    if item.size is not None and stored_size != item.size:
+    if item.size is not None and found.size != item.size:
         return True
-    return bool(item.checksum) and "-" not in etag and etag != item.checksum
+    return bool(item.checksum) and found.md5 is not None and found.md5 != item.checksum
 
 
 def _matches(item: StorageItem, stored) -> bool:
@@ -442,4 +445,4 @@ def _matches(item: StorageItem, stored) -> bool:
         return False
     if item.checksum and stored.md5 != item.checksum:
         return False
-    return stored.etag_matches is not False
+    return stored.md5_matches
