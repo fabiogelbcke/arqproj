@@ -1,4 +1,4 @@
-"""The move to R2's dry run (A50, phase 2): an office's Drive read into the rows
+"""The move to R2's dry run (A50, phase 2): a tenant's Drive read into the rows
 the move would make, by the page's own rules, with what is renamed and what is
 not copied reported, and nothing written."""
 
@@ -8,13 +8,13 @@ import pytest
 
 from backend.commands import migrate_storage
 from backend.commands.migrate_storage import (
-    OfficeSource,
     ProjectSource,
     SkipReason,
     StageSource,
-    load_office,
-    plan_office,
-    read_office,
+    TenantSource,
+    load_tenant,
+    plan_tenant,
+    read_tenant,
     report,
     settle_names,
 )
@@ -83,8 +83,8 @@ def drive() -> MemoryStorage:
     return d
 
 
-def office() -> OfficeSource:
-    return OfficeSource(
+def jardim_source() -> TenantSource:
+    return TenantSource(
         [
             ProjectSource(
                 PROJECT,
@@ -107,7 +107,7 @@ def office() -> OfficeSource:
 
 @pytest.fixture
 async def plan():
-    planned = await plan_office(drive(), office())
+    planned = await plan_tenant(drive(), jardim_source())
     settle_names(planned)
     return planned
 
@@ -195,10 +195,19 @@ async def test_what_cannot_be_copied_is_reported(plan):
     assert skipped(plan, SkipReason.DEEPER_FOLDER) == ["Antigos"]
     assert skipped(plan, SkipReason.PROJECT_METADATA) == ["_project.json"]
     assert skipped(plan, SkipReason.OUTSIDE_STAGES) == ["Notas.txt"]
-    unreadable = [s.where for s in plan.skipped if s.reason is SkipReason.UNREADABLE]
-    assert unreadable == ["Casa Jardim / Anteprojeto"]
+    # A stage bound to a folder no longer in the project's (here, deleted).
+    assert skipped(plan, SkipReason.OUTSIDE_PROJECT) == ["Anteprojeto"]
     for shown in ("Atalho", "Caderno", "Antigos", "Notas.txt"):
         assert all(f.shown != shown for f in plan.files)
+
+
+async def test_a_project_folder_drive_wont_list_is_reported_with_its_stages():
+    d = drive()
+    del d._items["p"]
+    planned = await plan_tenant(d, jardim_source())
+    unreadable = [(s.where, s.name) for s in planned.skipped if s.reason is SkipReason.UNREADABLE]
+    assert ("Casa Jardim", "Estudo preliminar") in unreadable
+    assert all(f.stage_id != STUDY for f in planned.files)
 
 
 # -- covers, logos and the portfolio --------------------------------------------------
@@ -210,7 +219,7 @@ async def test_the_cover_in_use_stays_and_older_ones_are_archived(plan):
     assert not cover.archived and old.archived
 
 
-async def test_logos_and_portfolio_media_belong_to_the_office(plan):
+async def test_logos_and_portfolio_media_belong_to_the_tenant(plan):
     logo, old = named(plan, "logo.svg"), named(plan, "logo-velho.png")
     assert logo.purpose is FilePurpose.LOGO and logo.project_id is None
     assert not logo.archived and old.archived
@@ -230,10 +239,10 @@ async def test_files_in_use_are_found_without_their_folder_kept():
     d.add_file("cover", "capa.jpg", "capa", b"c", JPEG)
     d.add_folder("marca", "_marca")
     d.add_file("logo", "logo.png", "marca", b"l", "image/png")
-    source = OfficeSource(
+    source = TenantSource(
         [ProjectSource(PROJECT, "Casa", "p", None, "cover", [])], logo_ids={"logo"}
     )
-    planned = await plan_office(d, source)
+    planned = await plan_tenant(d, source)
     assert not named(planned, "capa.jpg").archived
     assert named(planned, "logo.png").purpose is FilePurpose.LOGO
     assert planned.skipped == [] and planned.missing == []
@@ -243,23 +252,53 @@ async def test_files_in_use_are_found_without_their_folder_kept():
 
 
 def test_a_name_is_split_as_the_page_reads_it():
-    assert migrate_storage._split("Planta Térreo.PDF") == ("Planta Térreo", "pdf")
-    assert migrate_storage._split("LEIAME") == ("LEIAME", "")
-    assert migrate_storage._split("modelo.skp.bak") == ("modelo.skp", "bak")
-    assert migrate_storage._split("arquivo.ção") == ("arquivo.ção", "")  # not the table's rule
-    assert migrate_storage._split("x" * 300 + ".pdf") == ("x" * 200, "pdf")
+    split = migrate_storage._split
+    assert split("Planta Térreo.PDF") == ("Planta Térreo", "pdf", False)
+    assert split("LEIAME") == ("LEIAME", "", False)
+    assert split("modelo.skp.bak") == ("modelo.skp", "bak", False)
+    assert split("arquivo.ção") == ("arquivo.ção", "", False)  # not the table's rule
+    assert split("x" * 300 + ".pdf") == ("x" * 200, "pdf", True)  # cut to fit
+
+
+async def test_a_name_cut_to_fit_is_reported_as_renamed():
+    d = MemoryStorage()
+    d.add_folder("p", "Casa")
+    d.add_folder("s", "Etapa", "p")
+    d.add_file("long", "x" * 300 + ".pdf", "s", b"x", PDF)
+    d.add_folder("sec", "S" * 90, "s")
+    stage = StageSource(STUDY, "Etapa", "s")
+    planned = await plan_tenant(
+        d, TenantSource([ProjectSource(PROJECT, "Casa", "p", None, None, [stage])])
+    )
+    settle_names(planned)
+    (file,) = planned.files
+    assert (file.name, file.renamed_from) == ("x" * 200, "x" * 300 + ".pdf")
+    (section,) = planned.sections
+    assert (section.name, section.renamed_from) == ("S" * 80, "S" * 90)
+    assert "x" * 300 + ".pdf →" in report(planned, "alinea")
+
+
+async def test_a_stage_folder_moved_out_of_its_project_is_not_copied():
+    """The page doesn't show a stage whose folder was moved elsewhere in Drive."""
+    d = drive()
+    d.add_folder("elsewhere", "Outro projeto")
+    d._parents["s1"] = "elsewhere"
+    planned = await plan_tenant(d, jardim_source())
+    assert all(f.stage_id != STUDY for f in planned.files)
+    assert skipped(planned, SkipReason.OUTSIDE_PROJECT) == ["Anteprojeto", "Estudo preliminar"]
 
 
 async def test_two_shown_sections_of_one_name_are_told_apart():
     d = MemoryStorage()
-    d.add_folder("s", "Etapa")
+    d.add_folder("p", "Casa")
+    d.add_folder("s", "Etapa", "p")
     for folder in ("a", "b"):
         d.add_folder(folder, "Plantas", "s")
         d.add_file(f"f{folder}", f"{folder}.pdf", folder, b"x", PDF)
-    source = OfficeSource(
-        [ProjectSource(PROJECT, "Casa", None, None, None, [StageSource(STUDY, "Etapa", "s")])]
+    source = TenantSource(
+        [ProjectSource(PROJECT, "Casa", "p", None, None, [StageSource(STUDY, "Etapa", "s")])]
     )
-    planned = await plan_office(d, source)
+    planned = await plan_tenant(d, source)
     assert sorted(s.name for s in planned.sections) == ["Plantas", "Plantas (2)"]
 
 
@@ -285,7 +324,7 @@ def test_only_the_dry_run_exists_for_now(capsys):
     assert "--dry-run" in capsys.readouterr().err
 
 
-async def test_the_database_says_where_the_office_keeps_its_files(db_session):
+async def test_the_database_says_where_the_tenant_keeps_its_files(db_session):
     alinea = await add_tenant(db_session, "alinea")
     project = await add_project(
         db_session,
@@ -318,7 +357,7 @@ async def test_the_database_says_where_the_office_keeps_its_files(db_session):
     db_session.add(OfficeProfile(tenant_id=norte.id, display_name="Norte"))
     db_session.add(Portfolio(tenant_id=norte.id, folder_id="norte-portfolio"))
     await db_session.flush()
-    loaded = await load_office(db_session, alinea.id)  # as the owner: no row security
+    loaded = await load_tenant(db_session, alinea.id)  # as the owner: no row security
     (casa,) = loaded.projects
     assert (casa.folder_id, casa.cover_folder_id, casa.cover_file_id) == ("p", "capa", "cover")
     assert [(s.title, s.folder_id) for s in casa.stages] == [("Estudo", "s1")]
@@ -327,8 +366,8 @@ async def test_the_database_says_where_the_office_keeps_its_files(db_session):
     assert loaded.portfolio_ids == {"foto", "filme", "capa-1"}  # the video's poster too
 
 
-async def test_the_office_is_read_alone_as_the_apps_login(app, db_session):
-    """Read as the app's login, which row-level security binds: only the office
+async def test_the_tenant_is_read_alone_as_the_apps_login(app, db_session):
+    """Read as the app's login, which row-level security binds: only the tenant
     asked for comes in, never another's (and its own does, which a session
     scoped too late would hide)."""
     for slug in ("alinea", "norte"):
@@ -339,11 +378,11 @@ async def test_the_office_is_read_alone_as_the_apps_login(app, db_session):
         )
     await db_session.flush()
     settings = Settings(environment="test")
-    storage, office = await read_office(app.state.sessionmaker, "alinea", settings, google=None)
-    assert [p.name for p in office.projects] == ["Casa alinea"]
+    storage, tenant = await read_tenant(app.state.sessionmaker, "alinea", settings, google=None)
+    assert [p.name for p in tenant.projects] == ["Casa alinea"]
     assert isinstance(storage, FolderStorage)
 
 
-async def test_an_unknown_office_stops_the_command(app):
-    with pytest.raises(SystemExit, match="no office"):
-        await read_office(app.state.sessionmaker, "ninguem", Settings(environment="test"), None)
+async def test_an_unknown_tenant_stops_the_command(app):
+    with pytest.raises(SystemExit, match="no tenant"):
+        await read_tenant(app.state.sessionmaker, "ninguem", Settings(environment="test"), None)
