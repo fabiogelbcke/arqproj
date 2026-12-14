@@ -184,16 +184,7 @@ def upgrade() -> None:
         sa.Column("title", sa.Text(), nullable=False),
         sa.Column("before_label", sa.Text(), nullable=True),
         sa.Column("after_label", sa.Text(), nullable=True),
-        sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
-        sa.Column(
-            "created_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.Column(
-            "tenant_id", sa.Uuid(), server_default=sa.text("current_tenant_id()"), nullable=False
-        ),
+        *_timestamps(),
         sa.CheckConstraint(
             "before_file_id <> after_file_id", name=op.f("ck_file_comparisons_two_files")
         ),
@@ -307,7 +298,7 @@ def upgrade() -> None:
             "USING (tenant_id = current_tenant_id()) "
             "WITH CHECK (tenant_id = current_tenant_id())"
         )
-    for table in ("file_sections", "files", "file_versions"):
+    for table in TABLES:
         op.execute(
             f"CREATE TRIGGER {table}_set_updated_at BEFORE UPDATE ON {table} "
             "FOR EACH ROW EXECUTE FUNCTION set_updated_at()"

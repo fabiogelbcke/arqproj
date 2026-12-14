@@ -25,7 +25,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from backend.db.base import Base, CreatedAtMixin, IdMixin, TimestampsMixin
+from backend.db.base import Base, IdMixin, TimestampsMixin
 from backend.db.isolation import TenantOwned
 from backend.db.types import TextEnum, enum_check
 from backend.projects.models import _project_fk
@@ -222,7 +222,7 @@ class FileVersion(IdMixin, TimestampsMixin, TenantOwned, Base):
     drive_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class FileComparison(IdMixin, CreatedAtMixin, TenantOwned, Base):
+class FileComparison(IdMixin, TimestampsMixin, TenantOwned, Base):
     """A before-and-after pair (A46): two files of one stage, shown as one card
     with a slider. On Drive the pair comes from "(antes)" and "(depois)" in names."""
 
