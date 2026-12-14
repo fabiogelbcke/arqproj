@@ -160,12 +160,18 @@ between GB and GiB; values here are rounded planning quantities. No original-fil
 storage is purchased: offices pay for their own Drive capacity. Streaming avoids
 keeping a copy, but does not remove transfer or request-duration charges.
 
-Changed by A50 (9 Dec 2026): originals move to one Cloudflare R2 bucket Unio
-owns. R2 Standard costs $0.015 per GB-month, $4.50 per million writes and $0.36
-per million reads, with 10 GB, 1 million writes and 10 million reads free each
-month, and no charge for downloads
-([Cloudflare R2 pricing](https://developers.cloudflare.com/r2/pricing/)).
-Browsers upload to and download from R2 directly through presigned links, so
+Changed by A50 (9 and 14 Dec 2026): originals move to one Google Cloud Storage
+bucket Unio owns, in `us-east1`. Standard storage costs about $0.020 per
+GB-month, $0.005 per thousand writes and $0.0004 per thousand reads, and
+downloads leaving Google $0.12 per GB; the free tier gives 5 GB-months, 5,000
+writes, 50,000 reads and 100 GB of downloads from North America each month, in
+`us-east1`, `us-west1` and `us-central1` only
+([Cloud Storage pricing](https://cloud.google.com/storage/pricing),
+[free tier](https://docs.cloud.google.com/free/docs/free-cloud-features)).
+Measured downloads are about 0.2 GB a month (PostHog `file_transfer`, Nov–Dec
+2026), well inside the free 100 GB. Cloudflare R2 ($0.015 per GB-month, free
+downloads) was the first choice; see the changelog for why it changed.
+Browsers upload to and download from the bucket directly through signed links, so
 most file bytes no longer count as Cloud Run outbound transfer or request time;
 "Baixar tudo" zips and the portfolio's resized photos still pass through it. At
 today's size the bill is close to zero; storage becomes the cost that grows

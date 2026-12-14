@@ -104,6 +104,11 @@ API means the code isn't tied to Cloudflare. Pay attention to:
 - Storage grows forever unless there's a retention policy: archived projects,
   older versions.
 
+Decided 14 Dec 2026 (A50): Google Cloud Storage in `us-east1`, not R2. Measured
+downloads are about 0.2 GB a month, inside Google's 100 GB of free downloads from
+US regions, so the two cost about the same; Google needs no access keys and keeps
+deleted files restorable. See the [changelog](decision-changelog.md).
+
 ### What we'd gain
 
 - **No permission limits.** Move, rename, hide, version, make thumbnails: on
