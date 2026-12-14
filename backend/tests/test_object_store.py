@@ -66,7 +66,7 @@ def query(url: str) -> dict[str, str]:
 # -- keys ----------------------------------------------------------------------------
 
 
-def test_a_versions_key_names_its_office_and_its_id():
+def test_a_versions_key_names_its_tenant_and_its_id():
     assert version_key(TENANT, VERSION) == f"t/{TENANT}/v/{VERSION}"
     assert thumbnail_key(TENANT, VERSION, 480) == f"t/{TENANT}/thumb/{VERSION}/480.webp"
 
