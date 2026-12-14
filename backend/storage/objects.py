@@ -174,25 +174,33 @@ class ObjectStore:
         self, key: str, upload_id: str, etags: dict[int, str], size: int
     ) -> None:
         """Joins the parts, given each part's number and the ETag R2 answered it
-        with, into the object, only if R2's parts add up to the size agreed when
-        the upload began (each part's link can't bind its own): otherwise the
-        upload is abandoned and `SizeMismatch` raised, so no object larger than
-        agreed ever exists (deletes are blocked, A50)."""
-        sent = await self._parts_size(key, upload_id)
+        with, into the object, only if exactly those parts, as R2 holds them, add
+        up to the size agreed when the upload began (each part's link can't bind
+        its own size). Otherwise the upload is abandoned and `SizeMismatch`
+        raised, so no object larger or smaller than agreed ever exists (deletes
+        are blocked, A50)."""
+        held = await self._parts(key, upload_id)
+        joined = {number: held.get(number) for number in etags}
+        fits = all(
+            part is not None and part[1] == _etag(etags[number]) for number, part in joined.items()
+        )
+        sent = sum(part[0] for part in joined.values()) if fits else None
         if sent != size:
             await self.abandon_parts(key, upload_id)
-            raise SizeMismatch(f"{key}: {sent} bytes sent, {size} agreed")
+            raise SizeMismatch(f"{key}: parts joining to {sent} bytes, {size} agreed")
         await self._complete(key, upload_id, etags)
 
-    async def _parts_size(self, key: str, upload_id: str) -> int:
-        total, marker = 0, 0
+    async def _parts(self, key: str, upload_id: str) -> dict[int, tuple[int, str]]:
+        """R2's record of the parts received: number → (size, ETag)."""
+        parts, marker = {}, 0
         while True:
             answer = await self._call(
                 "list_parts", Key=key, UploadId=upload_id, PartNumberMarker=marker
             )
-            total += sum(part["Size"] for part in answer.get("Parts", []))
+            for part in answer.get("Parts", []):
+                parts[part["PartNumber"]] = (part["Size"], _etag(part["ETag"]))
             if not answer.get("IsTruncated"):
-                return total
+                return parts
             marker = answer["NextPartNumberMarker"]
 
     async def _complete(self, key: str, upload_id: str, etags: dict[int, str]) -> None:
@@ -326,6 +334,10 @@ class ObjectStore:
             raise StorageError(_problem(error), f"{operation}: {error}") from error
         except BotoCoreError as error:
             raise StorageError(StorageProblem.UNAVAILABLE, f"{operation}: {error}") from error
+
+
+def _etag(value: str) -> str:
+    return value.strip('"')
 
 
 def _problem(error: ClientError) -> StorageProblem:
