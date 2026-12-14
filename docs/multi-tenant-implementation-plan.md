@@ -1911,7 +1911,7 @@ portfolio and logo.
 
 #### Phase 2: the migration command
 
-A command (`make migrate-storage OFFICE=<slug>`, in `backend/commands/`) copies
+A command (`make migrate-storage TENANT=<slug>`, with `COPY=1` to copy, in `backend/commands/`) copies
 one office's Drive files into R2 and the file tables, checks every byte, and gives
 the same result however often it runs. Per office:
 
