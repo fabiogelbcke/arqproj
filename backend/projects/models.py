@@ -253,7 +253,7 @@ class ProjectStage(IdMixin, TimestampsMixin, TenantOwned, Base):
     __tablename__ = "project_stages"
     __table_args__ = (
         _project_fk("project_stages"),
-        # Let files and sections (A50) name a stage of their own office, and of
+        # Let files and sections (A50) name a stage of their own tenant, and of
         # their file's project.
         UniqueConstraint("tenant_id", "id", name="uq_project_stages_tenant_id_id"),
         UniqueConstraint("project_id", "id", name="uq_project_stages_project_id_id"),

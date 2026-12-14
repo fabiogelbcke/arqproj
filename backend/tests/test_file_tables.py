@@ -1,6 +1,6 @@
 """The file tables' rules (A50, 0061), held by the database: where each kind of
-file sits, one name per place, version keys made from the office and the
-version only, nothing pointing into another office, pairs inside one stage, and
+file sits, one name per place, version keys made from the tenant and the
+version only, nothing pointing into another tenant, pairs inside one stage, and
 an app that never deletes a file or rewrites a version."""
 
 import uuid
@@ -109,13 +109,13 @@ async def test_a_cover_belongs_to_a_project_and_no_stage(db_session, alinea, pla
 
 
 @pytest.mark.parametrize("purpose", [FilePurpose.LOGO, FilePurpose.PORTFOLIO])
-async def test_logos_and_portfolio_media_belong_to_the_office_alone(
+async def test_logos_and_portfolio_media_belong_to_the_tenant_alone(
     db_session, alinea, place, purpose
 ):
     project, _stage = place
-    office_file = dict(tenant_id=alinea.id, purpose=purpose, name="Marca", extension="png")
-    await added(db_session, StoredFile(**office_file))
-    db_session.add(StoredFile(project_id=project.id, **office_file))
+    tenant_file = dict(tenant_id=alinea.id, purpose=purpose, name="Marca", extension="png")
+    await added(db_session, StoredFile(**tenant_file))
+    db_session.add(StoredFile(project_id=project.id, **tenant_file))
     await assert_refused(db_session, db_session.flush(), "ck_files_place_matches_purpose")
 
 
@@ -138,7 +138,7 @@ async def test_a_file_never_sits_in_another_stages_section(db_session, alinea, p
     await assert_refused(db_session, checked_now(db_session), "fk_files_section")
 
 
-async def test_a_section_belongs_to_a_stage_of_its_office(db_session, alinea, norte, place):
+async def test_a_section_belongs_to_a_stage_of_its_tenant(db_session, alinea, norte, place):
     _project, stage = place
     db_session.add(FileSection(tenant_id=norte.id, stage_id=stage.id, name="Plantas", position=1))
     await assert_refused(db_session, db_session.flush(), "fk_file_sections_stage")
@@ -184,7 +184,7 @@ async def test_an_archived_files_name_can_be_used_again(db_session, alinea, plac
     await added(db_session, project_file(alinea, stage))  # no error
 
 
-async def test_office_files_may_share_a_name(db_session, alinea):
+async def test_tenant_files_may_share_a_name(db_session, alinea):
     """Names are unique per place; logos and portfolio photos have none."""
     for _ in range(2):
         db_session.add(
@@ -244,7 +244,7 @@ async def test_a_files_versions_have_distinct_numbers(db_session, alinea, place)
     await assert_refused(db_session, db_session.flush(), "uq_file_versions_file_id_number")
 
 
-async def test_a_versions_key_is_made_from_its_office_and_its_id(db_session, alinea, norte, place):
+async def test_a_versions_key_is_made_from_its_tenant_and_its_id(db_session, alinea, norte, place):
     """Never from a name or a path: the key a browser could not choose."""
     _project, stage = place
     file = await added(db_session, project_file(alinea, stage))
@@ -262,7 +262,7 @@ async def test_a_key_naming_a_path_is_refused(db_session, alinea, place):
     await assert_refused(db_session, db_session.flush(), "ck_file_versions_object_key_format")
 
 
-async def test_a_version_belongs_to_a_file_of_its_office(db_session, alinea, norte, place):
+async def test_a_version_belongs_to_a_file_of_its_tenant(db_session, alinea, norte, place):
     _project, stage = place
     file = await added(db_session, project_file(alinea, stage))
     db_session.add(version(norte, file))
@@ -278,7 +278,7 @@ async def test_a_fingerprint_is_a_sha256_in_lowercase_hex(db_session, alinea, pl
     await assert_refused(db_session, db_session.flush(), "ck_file_versions_sha256_format")
 
 
-async def test_a_drive_file_is_copied_once_per_office(db_session, alinea, norte, place):
+async def test_a_drive_file_is_copied_once_per_tenant(db_session, alinea, norte, place):
     """The migration finds what it copied already by the Drive file's id."""
     _project, stage = place
     file = await added(db_session, project_file(alinea, stage))
@@ -322,7 +322,7 @@ async def test_a_pairs_files_are_in_its_stage(db_session, alinea, place):
     await assert_refused(db_session, checked_now(db_session), "fk_file_comparisons_after")
 
 
-async def test_a_pair_never_takes_another_offices_file(db_session, alinea, norte, place):
+async def test_a_pair_never_takes_another_tenants_file(db_session, alinea, norte, place):
     _project, stage = place
     before, after = await two_images(db_session, alinea, stage)
     db_session.add(pair(norte, stage, before, after))
@@ -388,10 +388,10 @@ async def test_the_app_never_rewrites_a_version(db_session, column):
     assert not await privilege(db_session, "file_versions", "UPDATE", column)
 
 
-# -- where an office's files live ---------------------------------------------------
+# -- where a tenant's files live ---------------------------------------------------
 
 
-async def test_every_office_starts_on_drive_without_a_backup(db_session, alinea):
+async def test_every_tenant_starts_on_drive_without_a_backup(db_session, alinea):
     await db_session.refresh(alinea)
     assert alinea.file_store is FileStore.DRIVE
     assert alinea.drive_backup is False

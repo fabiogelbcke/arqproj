@@ -1,4 +1,4 @@
-"""The file tables for offices on R2 (A50; schema approved by Fabio, 14 Dec 2026).
+"""The file tables for tenants on R2 (A50; schema approved by Fabio, 14 Dec 2026).
 
 - `file_sections`: the one level of sections inside a stage.
 - `files`: one row per file (a project's, a cover, a logo, a portfolio photo or
@@ -7,14 +7,14 @@
   `t/<tenant id>/v/<version id>` (a check holds every row to it).
 - `file_comparisons`: before-and-after pairs (A46), with the title and labels
   that Drive keeps in the names.
-- `tenants.file_store` (`drive` until the office's switch) and
+- `tenants.file_store` (`drive` until the tenant's switch) and
   `tenants.drive_backup` (the first days' copy into Drive), set by operators.
 - `project_stages` gains unique (tenant_id, id) and (project_id, id), which the
   new tables' foreign keys name.
 
-Every office stays on `drive`, so nothing reads or writes these tables yet. The
+Every tenant stays on `drive`, so nothing reads or writes these tables yet. The
 app never deletes their rows (nothing is deleted, A31); operators delete an
-office's, as for every office table.
+tenant's, as for every tenant table.
 
 Revision: 0061
 Previous: 0060
@@ -289,7 +289,7 @@ def upgrade() -> None:
         op.f("ck_tenants_file_store_known"), "tenants", "file_store IN ('drive', 'r2')"
     )
 
-    # Isolated per office, as every office table (0001's policy).
+    # Isolated per tenant, as every tenant table (0001's policy).
     for table in TABLES:
         op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
         op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
@@ -305,7 +305,7 @@ def upgrade() -> None:
         )
     # The app adds rows and changes them, never deletes one (A31); a version's
     # bytes and number never change, only what is learnt about it afterwards. A
-    # comparison can be taken apart. Operators delete an office's rows.
+    # comparison can be taken apart. Operators delete a tenant's rows.
     op.execute(
         """
         DO $$

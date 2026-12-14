@@ -1,8 +1,8 @@
 """Unio's own file store: one private Cloudflare R2 bucket per environment (A50).
 
-Each version of a file is one object, keyed by the office and the version's id
+Each version of a file is one object, keyed by the tenant and the version's id
 only (`t/<tenant id>/v/<version id>`): never by a name or a path a browser sent,
-so nothing a visitor types can reach another office's objects, and renaming or
+so nothing a visitor types can reach another tenant's objects, and renaming or
 moving a file touches no bytes. The bucket is never public. Browsers send and
 fetch bytes straight to and from R2 through short-lived signed links, made only
 after the app's usual checks; nothing here checks access.
