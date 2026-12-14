@@ -160,6 +160,16 @@ between GB and GiB; values here are rounded planning quantities. No original-fil
 storage is purchased: offices pay for their own Drive capacity. Streaming avoids
 keeping a copy, but does not remove transfer or request-duration charges.
 
+Changed by A50 (9 Dec 2026): originals move to one Cloudflare R2 bucket Unio
+owns. R2 Standard costs $0.015 per GB-month, $4.50 per million writes and $0.36
+per million reads, with 10 GB, 1 million writes and 10 million reads free each
+month, and no charge for downloads
+([Cloudflare R2 pricing](https://developers.cloudflare.com/r2/pricing/)).
+Browsers upload to and download from R2 directly through presigned links, so
+file bytes no longer count as Cloud Run outbound transfer or request time. At
+today's size the bill is close to zero; storage becomes the cost that grows
+with offices.
+
 Includes one production environment, basic restore history, modest logs, secrets,
 images/builds, DNS and a domain allowance. Excludes taxes, paid support, SMS,
 WhatsApp, substantial preview storage/processing, CDN/WAF subscriptions and

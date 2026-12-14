@@ -19,6 +19,56 @@ a new entry too.
 
 ---
 
+## 2026-12-14 — A50 (revising A04, A10, A11, A25, A31, A34): project files move from Drive to Cloudflare R2
+
+**Was:** each office's files lived in its own Google Drive, and Drive was the
+file database: pages listed stage folders live (A10), versions, sections,
+hidden and archived files came from names and folders (A25), the app read with
+a service identity and wrote through the office's `drive.file` grant (A04), so
+staff could change only files the app had made (A31, A34). Uploads went to
+Drive (100 MB a file) and downloads streamed through Cloud Run (A11). Hosting
+originals ourselves was explicitly deferred: offices paid for their own Drive
+capacity, and the plan held that ownership, the Drive workflow and avoided
+storage cost outweighed the downsides (section 15).
+
+**Now:** one Cloudflare R2 bucket per environment holds every office's files,
+kept apart by tenant ID in the object key; the database holds the file list
+(`file_sections`, `files`, `file_versions`, `file_comparisons`). Uploads and
+downloads go between the browser and R2 through presigned links, at most 500 MB
+a file, large ones in parts so they resume; staff change every file. Hiding and
+archiving set a date on the file's row; nothing is deleted, as before. Share
+links keep the versions picked (A37 unchanged). Offices switch one at a time, each in one
+planned evening after a migration command has copied and checked every file;
+no double write. Unio never changes anything already in an office's Drive;
+for a few days after each switch a job copies new files and versions into it,
+as the way back, then stops. Once R2 is the only copy, a bucket rule blocks
+deleting files for a period and the app's key can't delete. An upload's size is
+checked when it finishes, its SHA-256 when its thumbnail is made, so the server
+never pulls a whole file just to check it.
+
+**Why:** Fabio, 9 Dec 2026. With two offices using it, three problems outweighed
+Drive's advantages: people didn't know whether to work in the site or in the
+Drive folder; the same drawings sat in their working folders and again in the
+Unio folders; and the copies cluttered Drive search and used their Google
+storage. R2 costs close to nothing at today's size and charges nothing for
+downloads. Rejected along the way: writing to both stores during a transition
+(with two offices close to the team, a short planned switch is simpler than
+keeping both in step), a bucket per office (the tenant prefix is enough, and a
+prefix can be copied out later), one folder table of any depth (sections stay
+one level; the migration flags deeper folders), a single "hidden or archived"
+state (they mean different things and a file can be both), links that always
+serve a file's latest version (A37's suppliers get the version they were sent),
+an R2-to-Drive backup that also mirrors renames and moves (Google lets the app
+change only files it created; a few days' safety net doesn't need it), the
+backup as an office-facing feature now (a future idea instead), converting Google
+Docs formats during the copy (skipped and reported instead), and cleaning up
+the office's Drive folder afterwards (it stays as it is). Schema approved by
+Fabio on 14 Dec 2026, the same day he settled LGPD: no office needs a
+particular region, so Cloudflare is named in the privacy policy like Google
+Cloud and PostHog.
+
+---
+
 ## 2026-12-02 — A42: a proposal's location and area, and archiving proposals
 
 **Was:** a proposal named only the client; the Propostas tab listed every

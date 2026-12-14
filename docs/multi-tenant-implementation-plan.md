@@ -32,6 +32,12 @@ working files in its own Google Drive. Its staff can continue using Drive, while
 clients get a clearer, branded view of deliverables, versions, project progress,
 and meetings. Staff also gain a website for creating projects and managing files.
 
+Changing (A50, 9 Dec 2026): project files move from each office's Drive to
+Unio's own storage (Cloudflare R2), office by office, so the site becomes the
+only place project files are managed and offices no longer need to connect
+Google. Until an office's switch, what this plan says about Drive holds for it.
+See section 15.
+
 Start with approximately five friendly offices, onboarded personally and probably
 free. Aim to put a useful pilot in their hands in the next few weeks. After
 feedback, expand to another 10–20 early offices, likely paid. Engineering time is
@@ -89,14 +95,14 @@ its affected tests before coding proceeds.
 | A01 | New backend in the same repository, retaining Python and the client-page UI | Agreed direction; replace the Flask backend with FastAPI rather than preserve the prototype's architecture. Staff UI direction revised by A20 |
 | A02 | Modular application, one database, shared web deployment | Recommended; independent web/worker processes can use the same code and image |
 | A03 | PostgreSQL + SQLAlchemy 2 + Alembic + psycopg 3 | Recommended; relationships, transactions, migrations and local parity |
-| A04 | OAuth writes + service-account reads | Product choice, core flow reported tested by Fabio; remaining capability matrix below. **Hard ordering constraint on provisioning** — see section 9 |
+| A04 | OAuth writes + service-account reads | Product choice, core flow reported tested by Fabio; remaining capability matrix below. **Hard ordering constraint on provisioning** — see section 9. Revised by A50 for an office once it moves to R2: Google is used only by the few days' Drive backup after the switch, through the office's own grant; no reader identity. |
 | A05 | Tenant and project checks on every resource path | Required even for public projects; public within one office does not mean cross-office access |
 | A06 | Public or password-protected project access | Agreed; no mandatory client account for the pilot. Details agreed 16 Oct 2026 (Fabio): staff set the password in the "Projeto" dialog (at least 6 characters, no generator); the client types it once per device and stays unlocked for 90 days; five wrong tries from one device make it wait 15 minutes, with no email to the office; a new password or access mode ends every unlock. See section 6 |
 | A07 | All-or-nothing project creation | Pilot (15 Oct 2026): within the request, folders first, then every row in one transaction; on any failure nothing is saved and the new project folder (with its stage folders) is trashed, best effort; a one-time creation key makes retries safe. The durable provisioning operation in section 10 replaces it when there is a worker. See section 10 |
 | A08 | Stable document/revision records, not filename-only versioning | Recommended replacement for the prototype's grouping rules. Revised by A25: clear `vN` names still group automatically |
 | A09 | Recoverable background work; deployment and dispatch technology open | Revised POC proposal: an authenticated maintenance endpoint in the web service, called every 10 minutes (15 Oct 2026, was hourly), with durable application state. Managed queue/separate worker deferred unless needed. See section 4. |
-| A10 | The client page reads Drive live; the sync job only notices changes | Revised 16 Oct 2026 (Fabio): a project page lists its stage folders from Drive on each visit, so a file added in Drive shows at once (staff) or within two minutes (a public page's browser cache); since comments came to every office (A49, 29 Nov 2026) the list carries them and is never kept, so it shows at once for everyone. The incremental, polled sync no longer feeds the display; it records what changed, for emails (A12), "Atualizado" and the updates feed (A28); versions are worked out from the listing itself (A25). Reconciliation stays the repair path; webhooks can wake it later without becoming a correctness dependency. For the pilot it finds new files by scanning each published project's stage folders every pass rather than reading Drive's changes feed (Fabio, 16 Oct 2026). See sections 8 and 13 |
-| A11 | Streaming proxy for private Drive content; optional Drive links | Recommended; clients need not have Google accounts or Drive sharing permissions |
+| A10 | The client page reads Drive live; the sync job only notices changes | Revised 16 Oct 2026 (Fabio): a project page lists its stage folders from Drive on each visit, so a file added in Drive shows at once (staff) or within two minutes (a public page's browser cache); since comments came to every office (A49, 29 Nov 2026) the list carries them and is never kept, so it shows at once for everyone. The incremental, polled sync no longer feeds the display; it records what changed, for emails (A12), "Atualizado" and the updates feed (A28); versions are worked out from the listing itself (A25). Reconciliation stays the repair path; webhooks can wake it later without becoming a correctness dependency. For the pilot it finds new files by scanning each published project's stage folders every pass rather than reading Drive's changes feed (Fabio, 16 Oct 2026). See sections 8 and 13. Revised by A50 for an office once it moves to R2: pages list the `files` table, not Drive, and the scan for files added in Drive goes away; new files come from `files.created_at`. |
+| A11 | Streaming proxy for private Drive content; optional Drive links | Recommended; clients need not have Google accounts or Drive sharing permissions. Revised by A50 for an office once it moves to R2: after the access check the app signs a short-lived R2 download link, so bytes no longer stream through Cloud Run. |
 | A12 | Email first, trailing "settle" window: send once uploads stop | Revised 14 Oct 2026 from a fixed 60-minute window. 45-minute quiet period, 2-hour maximum hold from the first publication, the same for every office in the pilot (a per-office setting is deferred, section 24). Revised 10 Nov 2026: both are Unio-wide settings in "Configurações", these their defaults (A48); per office stays a later addition. Clarified 15 Oct 2026: a batch becomes *due* by these rules and is *sent* by the next maintenance run (every 10 minutes); the delay prevents an email about withdrawn files, it does not hide them. See section 14 and the [changelog](decision-changelog.md) |
 | A13 | Protected main, staging and approved promotion of one build | Recommended; environments are separate without requiring permanent divergent code branches |
 | A14 | Same PostgreSQL engine locally and in production | Recommended; SQLite cannot validate the intended constraints, queue locks or row policies |
@@ -110,16 +116,16 @@ its affected tests before coding proceeds.
 | A22 | Project links are `/{project-slug}` on the office's address; no random token | Agreed 14 Oct 2026, replacing `/p/{public_token}/{slug}`. Readable and shareable, and the first office's existing links keep working unchanged. Guessable by design; privacy comes from the optional password (A06). Slugs are unique per office and stable once shared. See section 6 and the [changelog](decision-changelog.md) |
 | A23 | First office's own domain (`alineaarquitetos.com`) kept as an address of the shared deployment, redirecting to `alinea.myunio.app` | Agreed 14 Oct 2026. No separate deployment: `tenant_domains` maps the hostname to the office. Custom domains stay deferred for other offices; this one is the exception because it predates the product domain. Hosting settled 15 Oct 2026: the domain and `www` were free Cloud Run domain mappings on the `portal` service, which the rewrite replaced in place; since 20 Oct 2026 every production address is behind the load balancer (A21). Revised 25 Oct 2026 (Fabio; recorded 10 Nov 2026): Alinea's primary address is `alinea.myunio.app`, the shape every office has (A21); `alineaarquitetos.com` and `www.` stay its addresses and redirect there, except the `/` home page, which every address shows ([infrastructure](infrastructure.md)). Alinea's emails still send from `alineaarquitetos.com` (A32). See the [changelog](decision-changelog.md) |
 | A24 | Minimal project creation; content edited on the project page, settings in the painel | Agreed 14 Oct 2026. Creation asks for the project name and the client's name (shown prominently in the painel), plus the project type and its stages (A27). Revised 20 Oct 2026 (Fabio): it also asks, optionally, for the client's email addresses (A32), so the updates start with the project. Narrowed 16 Oct 2026: day-to-day content (description, details including project type, stages, progress and completion, meeting, files) is edited only in the staff edit mode of the project page. The painel edits the project's settings in the prototype's "Projeto" dialog: name, client, client link and access (with the client page, slice 2) and the client's email addresses (A32). Revised 19 Oct 2026 (Fabio): the card's pencil (a "⋯" since the painel redesign of 22 Oct 2026) opens a short menu instead of the dialog at once: "Trocar foto" (revised 3 Nov 2026: a dialog offering an upload, then the cropper, or one of the bundled stock photos; saved on its own; a new project starts with one of those photos as its cover, see section 10), "Remover foto" (when there is one), "Configurações do projeto" (the dialog, without the cover) and "Arquivar projeto", which asks for confirmation first. Revised 5 Nov 2026 (Fabio): "Arquivados (n)" under the painel's groups, shown only when there are any, opens the archived projects (declined proposals stay in the Propostas tab, A42); an archived card's "⋯" offers only "Desarquivar projeto", which needs no confirmation and returns the project to the status it had. No delete for now. Uploads happen per stage on the project page. Revised 28 Oct 2026 (Fabio): "Nova proposta" opens the same form and starts the project as a proposal (A42); since 29 Oct it is in the Propostas tab. Revised 1–2 Nov 2026 (Fabio, trial): creation asks only for the name, client, type and address, for a project and a proposal alike; a new project's page (an accepted proposal's too) then opens setup steps in a dialog, "Passo 1 de 3" to "3 de 3": stages (the type's usual ones ticked, only those that suit it listed), description and details, the client's emails; each can be skipped (revised 3 Nov 2026: the cover photo step went, as a new project starts with a cover, section 10). Revised 29 Oct 2026 (Fabio): besides ticking built-in stages, creation adds the office's own by name ("Outra etapa"), after the built-in ones; and a new project opens its page at once instead of a toast in the painel. Revised 18 Oct 2026 (Fabio): the name can also be changed from the title in the project page's edit mode (the same change as the dialog's; the address stays). See section 10 and the [changelog](decision-changelog.md) |
-| A25 | File versions named `v1, v2, v3`; "send new version" and same-name upload prompt; automatic grouping of clear `vN` names | Agreed 14 Oct 2026, revising A08. Uploading a file with an existing name asks whether it is a new version; if so it is stored as the next `vN`. Existing files are never renamed (the write scope cannot rename files the app did not create); an unnumbered original counts as v1. Refined 15 Oct 2026: the client page shows the clean name with a separate version badge, while the copy in Drive carries the version (`Planta v3.pdf`); grouping only within one folder; clashes are flagged, never merged; current = highest version. Revised 25 Oct 2026 (Fabio): no document index. Versions are worked out from the file names each time a folder is listed, as the page already lists Drive live (A10); nothing about files is stored, not even staff corrections: the names decide, and a wrong grouping is fixed by renaming the file. The current version is always the highest. No label per version for now. Only `v` numbers mark a version, and a file shows its version from v2: v1 appears only in the file's list of versions. Refined 17 Nov 2026 (Fabio): staff rename a file from its "⋯" ("Renomear"): the name only, its extension kept, and every version together, each keeping its `vN` (`Planta Térreo v2.pdf`), so the document stays one; only when the app may rename all of them (drive.file), checked before any is, else the site says to rename them in Drive. A name another document of the folder has, or one ending in a version or a comparison's "(antes)"/"(depois)", is refused, since it would join that document. The file keeps its identity, so its comments, updates and share links follow it. See section 12 and the [changelog](decision-changelog.md) |
+| A25 | File versions named `v1, v2, v3`; "send new version" and same-name upload prompt; automatic grouping of clear `vN` names | Agreed 14 Oct 2026, revising A08. Uploading a file with an existing name asks whether it is a new version; if so it is stored as the next `vN`. Existing files are never renamed (the write scope cannot rename files the app did not create); an unnumbered original counts as v1. Refined 15 Oct 2026: the client page shows the clean name with a separate version badge, while the copy in Drive carries the version (`Planta v3.pdf`); grouping only within one folder; clashes are flagged, never merged; current = highest version. Revised 25 Oct 2026 (Fabio): no document index. Versions are worked out from the file names each time a folder is listed, as the page already lists Drive live (A10); nothing about files is stored, not even staff corrections: the names decide, and a wrong grouping is fixed by renaming the file. The current version is always the highest. No label per version for now. Only `v` numbers mark a version, and a file shows its version from v2: v1 appears only in the file's list of versions. Refined 17 Nov 2026 (Fabio): staff rename a file from its "⋯" ("Renomear"): the name only, its extension kept, and every version together, each keeping its `vN` (`Planta Térreo v2.pdf`), so the document stays one; only when the app may rename all of them (drive.file), checked before any is, else the site says to rename them in Drive. A name another document of the folder has, or one ending in a version or a comparison's "(antes)"/"(depois)", is refused, since it would join that document. The file keeps its identity, so its comments, updates and share links follow it. See section 12 and the [changelog](decision-changelog.md). Revised by A50 for an office once it moves to R2: each version is a `file_versions` row, not a `vN` name, and staff rename every file, since `drive.file` no longer limits them. |
 | A26 | Built-in options live in code and are translated; office-written content is stored as typed | Agreed 15 Oct 2026. Refined the same day: values the code **acts on** (status, access mode, roles, a detail's value type, languages, error codes) are enums stored with a CHECK; **content the app only displays** (project types, detail types, built-in stages with their descriptions, each type's usual stages) lives in reference tables with its texts per language, referenced by foreign key, and the code keeps enums naming the built-in rows (a test keeps them in step on a database built from the migrations; since 3 Nov 2026 operators edit these tables and add rows from the operator dashboard, A44, and those rows have no enum: the code names only the rows it acts on, such as "Outro"). Interface text lives in one translation catalog per language shared by the server and the staff app. Anything an office writes (custom details, custom stages, notes, descriptions) is stored as text and never translated. "Supports a language" means the product's own text and built-in options are translated. See sections 7 and 16 |
 | A27 | Typed project details; project type chosen at creation, with its usual stages | Agreed 15 Oct 2026 (prototype review). Details are text, choice, area (m²) or date, formatted per language. Project type is a column with five built-in types: Projeto Arquitetônico, Projeto de Interiores, Projeto de Reforma, Projeto de Paisagismo and, since 2 Nov 2026 (Fabio), Visualização Arquitetônica (named without "Projeto de" so it fits its button on one line). Revised 16 Oct 2026 (Alinea's partners): creation asks for the type; the built-in stages have one fixed order (11 from 26 Oct 2026, when "Levantamento e Diagnóstico" merged into "Levantamento"; 15 from 2 Nov 2026, when Visualização brought its own: Documentação, Entrega Prévia, Revisões and Entrega Final (Documentação first since 3 Nov 2026), after the others; Pós-Produção, last among them, was dropped the same day), the type's usual ones ticked, and staff tick or untick any. Revised 2 Nov 2026 (Fabio, trial): a type lists only the stages that suit it (its usual ones and a few more, unticked: Visualização offers Briefing and its own four, all ticked, described in the words Alinea uses in its proposals; Interiores leaves out Estudo de Viabilidade and Projeto Legal; the others offer the first 11), the rest behind "Mostrar todas as etapas". Each type gives its stages its own description; a stage outside its type's list uses a general one. Built-in stages have a description only (no separate deliverables). Stage templates are gone. The pilot offers only built-in details, types and stages; office-defined ones are a later addition (since 3 Nov 2026 Unio's operators edit the built-in types and stages, their texts and which stages each type lists and ticks, from the operator dashboard, A44), except that since 2 Nov 2026 (Fabio) a project may be of type "Outro", named by the office per project (`projects.custom_type`, up to 40 characters), which lists every stage with Briefing ticked; the painel's chips group such projects by that name. See sections 7 and 10 |
 | A28 | One feed of client-visible project events | Agreed 15 Oct 2026 (prototype review). New files and versions, stage notes, stage progress (a stage completed or reopened, the project completed; before 23 Oct 2026 a stage advanced; reopening since 25 Oct 2026) and meeting changes are recorded once as `project_events`; the client page's "latest updates" panel, the project's "last updated" date and email batching (A12) all read it. Which of them email: A32 (not notes). See sections 7 and 14 |
 | A29 | A project address (slug), once used, stays reserved for that project | Agreed 15 Oct 2026. Old slugs keep redirecting and can never be given to another project in the office, so an old client link cannot land on someone else's project. See section 6 |
 | A30 | Staff app and API stay compatible across a deploy | Agreed 15 Oct 2026, correcting "one revision means the staff app can never run against another API version": an open tab keeps the old code. Fingerprinted assets, a build ID on API responses, a reload prompt that keeps unsaved edits, and API changes compatible with the previous release. See section 4 |
-| A31 | Uploads go from the browser straight to Drive | Agreed 16 Oct 2026 (Fabio), first part of slice 3b. Any staff member uploads into a stage from edit mode. The app checks the request (staff, project not archived, the stage's folder, at most 100 MB a file) and opens a Google resumable upload in that folder through the office's grant; the browser sends the bytes to Google, never through Cloud Run. A file named like a document already in the stage is saved as its next version or kept beside it under a distinct name ("Planta (2).pdf"), as staff choose (A25). The 100 MB cap settles the upload cap that section 24 listed as open; usage metrics (future ideas) may move it. "Ocultar do cliente" moves a file, every version, into an `_arquivados` folder inside the folder it was in, its name unchanged (A05: the page never shows a `_` folder); the folder is made the first time. Until 21 Nov 2026 it renamed the file with a leading `_` where it was; those stay as they are (Fabio: from now on only). The office's grant (`drive.file`) reaches only files the app uploaded, so a file put straight into Drive is hidden there (moved into a `_` folder or renamed with a leading `_`); for the same reason an `_arquivados` someone made by hand in Drive is left alone and the app makes its own beside it. Versions, covers in Drive and usage metrics are later. Refined 26 Oct 2026 (Fabio): staff make **sections** of a stage on the page ("Nova seção"): a subfolder of the stage's folder, one level, as the page already lists them. The page says "seção", never "pasta". Staff see a new, empty section at once, with its own drop area; clients see a section once it holds a file. Uploads, the version check and "Mover para…" name a section by its name, never a Drive id; two sections of one name are refused. Refined 28 Oct 2026 (Fabio): a section's "⋯" offers "Renomear seção" and "Ocultar seção". Hiding moves its folder, name and files unchanged, into its stage's `_arquivados`, as "Ocultar do cliente" does a file (until 21 Nov 2026 it renamed it with a leading `_`): the section and its files leave the page (for staff too) but stay in Drive, which the question before it says. There is no "remove": nothing is deleted by it. Like files, only a section the app made can be changed (`drive.file`); for one made in Drive the site says to change it there. See section 11 and the [changelog](decision-changelog.md) |
+| A31 | Uploads go from the browser straight to Drive | Agreed 16 Oct 2026 (Fabio), first part of slice 3b. Any staff member uploads into a stage from edit mode. The app checks the request (staff, project not archived, the stage's folder, at most 100 MB a file) and opens a Google resumable upload in that folder through the office's grant; the browser sends the bytes to Google, never through Cloud Run. A file named like a document already in the stage is saved as its next version or kept beside it under a distinct name ("Planta (2).pdf"), as staff choose (A25). The 100 MB cap settles the upload cap that section 24 listed as open; usage metrics (future ideas) may move it. "Ocultar do cliente" moves a file, every version, into an `_arquivados` folder inside the folder it was in, its name unchanged (A05: the page never shows a `_` folder); the folder is made the first time. Until 21 Nov 2026 it renamed the file with a leading `_` where it was; those stay as they are (Fabio: from now on only). The office's grant (`drive.file`) reaches only files the app uploaded, so a file put straight into Drive is hidden there (moved into a `_` folder or renamed with a leading `_`); for the same reason an `_arquivados` someone made by hand in Drive is left alone and the app makes its own beside it. Versions, covers in Drive and usage metrics are later. Refined 26 Oct 2026 (Fabio): staff make **sections** of a stage on the page ("Nova seção"): a subfolder of the stage's folder, one level, as the page already lists them. The page says "seção", never "pasta". Staff see a new, empty section at once, with its own drop area; clients see a section once it holds a file. Uploads, the version check and "Mover para…" name a section by its name, never a Drive id; two sections of one name are refused. Refined 28 Oct 2026 (Fabio): a section's "⋯" offers "Renomear seção" and "Ocultar seção". Hiding moves its folder, name and files unchanged, into its stage's `_arquivados`, as "Ocultar do cliente" does a file (until 21 Nov 2026 it renamed it with a leading `_`): the section and its files leave the page (for staff too) but stay in Drive, which the question before it says. There is no "remove": nothing is deleted by it. Like files, only a section the app made can be changed (`drive.file`); for one made in Drive the site says to change it there. See section 11 and the [changelog](decision-changelog.md). Revised by A50 for an office once it moves to R2: the browser sends the bytes to R2 through a presigned upload, at most 500 MB a file, and staff change every section and file, not only those the app made. |
 | A32 | Client email updates: what, to whom, from where, and how often | Agreed 16 Oct 2026 (Fabio). Staff list the client's addresses in the Projeto dialog, several per project (`project_recipients`). Revised 20 Oct 2026 (Fabio): they are an important part of the process, not an afterthought, so creation asks for them too (A24), and a project nobody receives updates for says so: "Sem e-mail do cliente" on its painel card, and a notice in the project page's edit mode, each leading to where the addresses are added. Also 20 Oct 2026: clients sign themselves up from the project page ("Novidades por e-mail"). The address is listed at once and gets a welcome email saying so, with a small "Não foi você?" link to stop them (the updates' own unsubscribe link); no confirmation step (Fabio: simpler for clients). Requests are rate-limited per device. A client who had unsubscribed may sign up again this way (their own choice; staff still can't). Not for archived projects, and not past the 20 addresses. An email goes out for new files on the page, a stage completed or reopened (one line per stage whose state, when it is sent, differs from before the email's changes; revised 23 Oct 2026, it was a stage advanced; reopening added 25 Oct 2026, Fabio, and the reopen confirmation says the subscribed clients will be emailed, as completing's does) or the project completed, and a meeting scheduled, changed or removed; a stage's note does not email (it still counts for the updates panel). Batching as A12, 45 minutes quiet and 2 hours at most, confirmed for the pilot. Each office sends from its own domain once that domain is verified with the provider (Alinea: `alineaarquitetos.com`); until then, and for every other office, from the product's general domain with the office's name. Replies go to the office's contact email (office settings), else its owner. Locally and in tests a collecting fake records emails; staging sends only to allowlisted addresses. One Cloud Scheduler job calls the maintenance endpoint every 10 minutes (A09, A19), staging first. See section 14 |
 | A33 | Product name and domain: **Unio**, `myunio.app` | Agreed 17 Oct 2026 (Fabio). `myunio.app` is the `{product-domain}` throughout this plan, registered at GoDaddy. Every office, Alinea included since 25 Oct 2026 (`alinea.myunio.app`; its own `alineaarquitetos.com` redirects there, A23), is served at `{office}.myunio.app` (A21). `.app` domains are HSTS-preloaded, so every address on it works over HTTPS only (the load balancer's managed certificates do that). The hosting region is `us-east1` (A16). See the [changelog](decision-changelog.md) |
-| A34 | Staff change files on the website, not in Drive | Agreed 17 Oct 2026 (Fabio). The project page does not send staff to Drive: no "Abrir no Google Drive" action on a file or stage. (The Drive settings page keeps its link to the office's connected folder: that is about the connection itself, not a way to change a project's files.) Drive keeps working for whoever prefers it, but every everyday change is offered on the project page. Each file's "⋯" menu offers "Definir como capa" (images), "Mover para outra etapa" (a list of the other stages) and "Ocultar do cliente"; dragging a file card onto another stage, or into a section, does the same move (built 28 Oct 2026; not on touch screens, where the menu stays). A card's picture is not draggable on its own, and the drop areas upload only files from the computer, never anything dragged from the page (20 Nov 2026: a card dragged by its picture uploaded that picture as "thumb.png"). A file put straight into Drive can be shown but not changed through the office's grant (drive.file): the site says, in plain words, to make that change in the stage's folder; authorizing such files through the Picker stays a later option (section 9). See section 11 and the [changelog](decision-changelog.md) |
+| A34 | Staff change files on the website, not in Drive | Agreed 17 Oct 2026 (Fabio). The project page does not send staff to Drive: no "Abrir no Google Drive" action on a file or stage. (The Drive settings page keeps its link to the office's connected folder: that is about the connection itself, not a way to change a project's files.) Drive keeps working for whoever prefers it, but every everyday change is offered on the project page. Each file's "⋯" menu offers "Definir como capa" (images), "Mover para outra etapa" (a list of the other stages) and "Ocultar do cliente"; dragging a file card onto another stage, or into a section, does the same move (built 28 Oct 2026; not on touch screens, where the menu stays). A card's picture is not draggable on its own, and the drop areas upload only files from the computer, never anything dragged from the page (20 Nov 2026: a card dragged by its picture uploaded that picture as "thumb.png"). A file put straight into Drive can be shown but not changed through the office's grant (drive.file): the site says, in plain words, to make that change in the stage's folder; authorizing such files through the Picker stays a later option (section 9). See section 11 and the [changelog](decision-changelog.md). Revised by A50 for an office once it moves to R2: Drive is no longer a place to change files at all (the site stops reading the folder), and staff change every file on the site. |
 | A35 | No drafts for now: a new project is published at once | Agreed 17 Oct 2026 (Fabio). Creation makes the project `active`, so its client page answers as soon as it exists; there is no "Publicar" step or "Rascunhos" group. The `draft` status stays allowed in the database, unused, so drafts can return without a schema change; existing drafts were published (migration 0024). Revised 19 Oct 2026 (Fabio): the staff bar says nothing about publishing, neither "Publicado" nor a "Publicar" button on a draft; the publish endpoint stays, unused, for when drafts return. Replaces the draft step of 15 Oct (section 10). See the [changelog](decision-changelog.md) |
 | A36 | Owners invite staff from the painel: a personal invite, or a shared office link | Agreed 20 Oct 2026 (Fabio), bringing forward the invitation screen section 5 had deferred. In Configurações → Equipe ("Convidar pessoa", a dialog under the team list) an owner invites a person by name, email and role: the app creates the account without a password and emails a one-time link to choose one (the existing invite link, 7 days), with "Copiar link" to send it another way; a pending invite can be sent again or cancelled. An owner can also turn on one shared office link, to post in a group: whoever opens it gives a name, an email and a password on one page and is signed in, but the account does nothing except confirm the email until a 6-digit code emailed to it is typed in, or the email's link is pressed (revised 25 Oct 2026; section 5: invitations bind a verified email). The screen offers "Reenviar código" (once every 2 minutes) and "Corrigir e-mail" (only while unconfirmed), and signing in again brings it back; the code works only in that account's own session, 5 wrong codes use it up, and 5 wrong in 15 minutes per account make it wait; code and link last 24 hours. Equipe shows "E-mail não confirmado" until it's done. An invite or reset link used counts as confirmation too. A shared link ("Convidar através de um link") always makes a member, never an owner; it works for 24 hours (Fabio: a link passed around goes stale); only its hash is stored, so it can be copied when made, and making a new one turns the old one off. An address that already has an account is refused ("Já existe uma conta com este e-mail"): only someone holding the office's link learns it, at the rate limit (Fabio, 25 Oct 2026); requests are rate-limited per device. A deployment operator can create a one-time owner signup link with `make owner-link TENANT=…`, without knowing the person's name or email (approved 25 Oct 2026). It lasts 7 days by default, is consumed atomically when the account is created, and requires the same email confirmation before the owner can act. Owner links are separate from the painel's member links: turning the shared link on or off never changes them. Removing active staff and changing roles come later. See section 5 and the [changelog](decision-changelog.md) |
 | A37 | Clients and staff share files by link ("Compartilhar arquivos") | Agreed 25 Oct 2026 (Fabio), from the idea in future ideas. From the project page, anyone who can see it (the client, or staff) picks files from any stages and gets a link to send, say to a supplier for a quote; the supplier needs no account. One panel, opened above the stage list or from a stage (its files ticked). Files hidden from the client never appear. **A link serves the exact versions it was made with**, so a quote matches what was sent: renamed or moved to another stage, a file stays in it; hidden, trashed or taken out of the project, it drops out, and the supplier's page says how many are no longer available. When a file in a link has a newer version, the links list says so, and "Atualizar link" moves the same address to the newer versions. The sender picks the expiry (7 days, 30 days, none) and an optional "Para quem?" label. Staff see every link of the project (label, who made it: the staff member's name, or "Cliente"; files available; dates; downloads), copy any of them again, and can turn any off ("Desativar"); a client sees, copies and turns off only the links made on their own device (Fabio, 25 Oct 2026: kept per device, since anyone with the page's address counts as the client). Limits: 300 MB per link, checked when it is made; a few new links per device every 15 minutes; 5 GB of downloads per link per day ("Este link atingiu o limite de downloads de hoje"), no cap on links per project. Links work without the project's password, which the sender already had; staff turn a link off to stop it. The sender can add a password to a link, typed once per device as a page's. "Baixar tudo" downloads every file as one zip, a folder per stage, counted against the day as its whole size (built 25 Oct 2026). See section 15 and the [changelog](decision-changelog.md) |
@@ -135,11 +141,12 @@ its affected tests before coding proceeds.
 | A47 | Client updates by WhatsApp, beside email | Agreed 2 Nov 2026 (Fabio), behind the `whatsapp_updates` feature (A40). The same batches as the emails (A12, A32) also go to WhatsApp, as one message per batch from one Unio number through Meta's Cloud API directly (no Twilio), with the office named in the text; offices' own numbers are left out for now. Each client chooses email, WhatsApp or both. Clients sign up on the project page, in the same "Receber atualizações" box as for email, WhatsApp chosen first (revised 29 Nov 2026, Fabio: one box with a WhatsApp/E-mail switch rather than two, WhatsApp being what clients use most) and get a welcome message; staff can add a client's number in the painel, and the client then gets one message with "Quero receber" / "Não quero" and receives updates only after "Quero receber"; with no answer, the same question goes once more after 3 days, and never again (revised 9 Nov 2026, Fabio; it was never re-sent). A number that declined is never invited again by staff; only the client can sign up again. Replying SAIR (or PARAR, CANCELAR, STOP) stops WhatsApp updates from every project of every office, since the number is shared; emails go on. Signing up again on a page, or tapping "Quero receber" on a project's question, lifts it for that project only (revised 10 Nov 2026: it lifted it for every project, so a sign-up nobody confirmed could restart other offices' messages). Messages use templates approved by Meta, with no file names (as the emails) and no promotional text; the welcome and every update end with "Para não receber mais estas mensagens, responda SAIR." (revised 26 Nov 2026, Fabio: not the question to a number staff added, which has "Não quero"; texts as submitted to Meta in whatsapp-updates.md). Revised 9 Nov 2026 (Fabio): an update opens "Olá! O projeto … foi atualizado" (reworded 26 Nov 2026 so Meta keeps it Utility), lists every stage that changed (it was the first three; only Meta's 1,024-character limit still cuts the list), gives meetings a long date ("quinta, 12/11, às 14:00") and links the page through an "Abrir o projeto" button rather than in the text; a message with a meeting scheduled or changed adds "Adicionar à agenda" (the page's calendar file). Meta lets a button vary only the end of its link, so buttons go through a short link on Unio's own address that sends the client on. The automatic reply to anything else written to the number gives the office's WhatsApp or phone and email. Phone numbers are stored per project; the SAIR list belongs to no office and keeps only a keyed hash of the number. Meta's webhook (`/api/whatsapp/webhook`, on no office's address) is checked by its signature. Locally and in tests WhatsApp messages are written to the outbox like emails; outside production only `WHATSAPP_TEST_NUMBERS` receive them. Research and costs in [whatsapp-updates.md](whatsapp-updates.md); see section 14 |
 | A48 | Meeting reminders by email and WhatsApp; Unio-wide notice settings in "Configurações" | Agreed 9–10 Nov 2026 (Fabio; schema changes approved 10 Nov). Clients subscribed to a project's updates get reminders of its meetings: one on the meeting's day at 8:30 (the office's time zone), or at 18:00 the evening before when the meeting starts less than an hour after 8:30 (so a reminder never comes minutes before, or after, the start: the maintenance pass runs every 10 minutes); and, for a meeting with a video link, another 30 minutes before, whose button is "Entrar na reunião". By email in every office, to the addresses the update emails go to (A32), with the same unsubscribe link; by WhatsApp in offices with `whatsapp_updates` (A47), to the numbers updates go to, as three more templates without "responda SAIR" (`unio_lembrete_reuniao`, `unio_lembrete_video`, and `unio_lembrete_local` for the day's reminder of a meeting with a place). Revised 26 Nov 2026 (Fabio): a meeting with a place names it in the reminder, with "Ver no mapa" to Google Maps searching the place as typed (a WhatsApp button through a short link, a link in the email); the WhatsApp texts as submitted to Meta in whatsapp-updates.md. A reminder is sent once per meeting time (`meetings.reminded_day_for`, `reminded_soon_for`): a meeting moved to another time is reminded again. None for a meeting whose time was set after the reminder was due (the update tells the client), none once it has started, and when both come due together only the later one goes. Behind a page password the video button opens the page, as the calendar link does (section 6). Failures are logged and not retried: a late reminder is no use. "Configurações" in the operator dashboard (A44) gets a section "Avisos" with Unio-wide values, one row in `notice_settings`: the update batches' quiet period and maximum hold (A12's 45 minutes and 2 hours become its defaults; per-office values stay a later addition), the reminder times (morning, evening, minutes before a video meeting), the days before an unanswered WhatsApp question is asked again (A47's 3), and which news goes by WhatsApp (files, stages, project completed, meetings, reminders; all by default): a batch with none of the chosen news sends no WhatsApp message, its email goes as before. Operators change it with their own login, audited. Meta approves only the templates' fixed text: these values change without it. See [whatsapp-updates.md](whatsapp-updates.md) and the [changelog](decision-changelog.md) |
 | A49 | Comments on files and stages, by clients and staff | Proposed 10 Nov 2026 (Fabio asked for it; built by Claude for his review). Behind the `comments` feature (A40) until 29 Nov 2026, when Fabio opened it to every office: the feature is gone from the code (as A40 has it). Each stage has a conversation ("Comentários", with its count) and so does each file card, beside its preview; everyone who can open the page sees every comment (a password-protected page after its password, A06; a proposal's page and supplier share links (A37) never). Clients have no accounts: a client signs with a name typed on their first comment and remembered on that device (Fabio: a name only, no email), up to 60 characters. Staff comment as their account's name. A comment is plain text, up to 2000 characters. A device may post a few comments a minute (`attempts`); an archived project takes no new comments. Removing (since 11 Nov 2026, Fabio): an owner removes any comment; a member removes only their own; a client removes their own from the device they posted it on (the page keeps, on that device, a signed receipt of each comment it posted; another device, or cleared site data, can't). Nobody edits a comment. A file's comments are kept by its identity in storage (as `project_events` are, A28) and shown on the card of any of its versions and, for a comparison (A46), of either side, so they follow a document through new versions, renames and moves made on the site; a hidden file or section takes its comments off the page, and a removed stage takes its own. A client's comments email the project's members (A41) or, with none, every staff account of the office, gathered into one email per project once quiet for a few minutes (`comments.staff_notified_at`). A staff comment is an `office_commented` event (A28): it shows in the page's updates panel and goes into the client update email (A32) as "1 comentário do escritório" under its stage. The operator dashboard counts an office's comments, clients' and staff's (A38); PostHog has a client's comment posted or taken back, and staff's posted or removed (A39). Table `comments` (migration 0056). Approvals, attachments, mentions, editing, read/unread state for staff and comments pinned to a spot on an image are later. See section 14 and the [changelog](decision-changelog.md) |
+| A50 | Project files move from each office's Google Drive to one Cloudflare R2 bucket Unio owns, office by office | Agreed 9 Dec 2026 (Fabio); schema approved 14 Dec 2026. Offices couldn't tell whether to work in the site or in Drive, the same drawings sat in two places, and the copies filled their Google storage. One private bucket per environment, offices kept apart by the tenant ID at the start of each object key (`t/<tenant id>/v/<version id>`, built only by the server); the database is the file list (`file_sections`, `files`, `file_versions`, `file_comparisons`), so renaming, hiding, archiving and moving touch no bytes. Uploads and downloads go between the browser and R2 through short-lived presigned links signed after the app's usual checks; at most 500 MB a file, large ones in parts so an upload resumes; the app makes thumbnails. Hiding and archiving set a date on the file's row, and nothing is deleted, as today: a bucket rule blocks deleting objects for a period and the app's key can't delete; share links keep the versions picked (A37). Each office has `file_store` (`drive` or `r2`): it stays on `drive` while the R2 path is built, then switches in one planned evening, after a migration command has copied and checked every file and a page-by-page comparison shows no difference. No double write. Unio never changes or deletes anything already in an office's Drive; for a few days after each switch, a job only operators turn on (`drive_backup`) copies new files and versions into the office's Drive folder as the way back, then stops; it is not a feature offices see. The privacy policy names Cloudflare, and the terms say Unio stores the files, in the same release as the first switch. See section 15 and the [changelog](decision-changelog.md) |
 
 Explicitly deferred: full billing automation, SMS (WhatsApp updates: A47, behind a feature), custom customer
 domains (except the first office's existing domain, A23), multiple portal templates, SSO, arbitrary custom CSS/HTML, client
-accounts, approvals (comments since A49), complex professional-level pricing, hosted
-original-file storage, and staff roles beyond owner/member (see section 5).
+accounts, approvals (comments since A49), complex professional-level pricing
+(hosted original-file storage was deferred here until A50), and staff roles beyond owner/member (see section 5).
 These are extension points, not parallel pilot projects.
 
 ## 3. What to retain and what to replace
@@ -759,6 +766,11 @@ and the maintenance pass does the background work, A09), a tenant-wide
 `audit_events` (only operators' actions are logged, `operator_audit_events`) and
 `theme_settings` (the office's logos live in `office_profiles`).
 
+Planned for the move to R2 (A50) and not built yet: `file_sections`, `files`,
+`file_versions` and `file_comparisons`, two office columns (`file_store`,
+`drive_backup`), and file references as foreign keys beside today's Drive IDs.
+The approved schema is in section 15.
+
 Tenant-owned rows have non-null `tenant_id`. Use composite unique keys and
 foreign keys such as `(tenant_id, project_id)` so a programming mistake cannot
 attach office A's document to office B's project. Every query path requires a
@@ -804,7 +816,7 @@ not depend on a single worker instance.
 | Data | Authority | Behavior when edited elsewhere |
 | --- | --- | --- |
 | Project title/client/status/meeting/stages/custom fields | PostgreSQL | Drive `_project` files are imported once, then ignored for product metadata |
-| File bytes, physical filename/folder placement, trash | Google Drive | The client page reads it live (A10) and works out versions from the names (A25); the sync records changes as events |
+| File bytes, physical filename/folder placement, trash | Google Drive, until the office moves to R2 (A50); then the file tables and R2 | On Drive: the client page reads it live (A10) and works out versions from the names (A25); the sync records changes as events. On R2: only the site changes files, and the site never reads the Drive folder again (for a few days after the switch it gets copies of new files) |
 | Client visibility | Deliverables boundary plus DB project/access state | Moving out of the boundary removes portal availability |
 | Recipients, email preferences, delivery results | PostgreSQL | Drive has no authority over them |
 | Office appearance and users | PostgreSQL | Never read another office's environment/global cache |
@@ -1634,8 +1646,9 @@ destination, allowances and other services. Compare current
 [storage pricing](https://cloud.google.com/storage/pricing) and
 [network pricing](https://cloud.google.com/vpc/network-pricing) for the selected setup.
 
-Drive remains a sensible choice because ownership, workflow and avoided original
-storage all matter. Moving originals into our own storage would not inherently
+Drive remained the choice here until 9 Dec 2026, when A50 moved originals to
+Unio's own storage (below), since ownership, workflow and avoided original
+storage all mattered. Moving originals into our own storage would not inherently
 remove download costs either. Downloads stay on the site (A34, no “Open in Drive”);
 measure actual usage, then decide whether a separate delivery/storage tier is
 worth introducing.
@@ -1680,6 +1693,297 @@ page's) is typed once per device and lasts 90 days there; five wrong ones make
 that device wait 15 minutes. Without it the supplier's page shows nothing of the
 project. Cloud Run ends a request after 5 minutes, which a 300 MB zip on a slow
 connection can reach.
+
+### Moving file storage from Google Drive to Cloudflare R2 (A50)
+
+Agreed with Fabio 9 Dec 2026; schema approved 14 Dec 2026. Project files move
+from each office's Google Drive to one Cloudflare R2 bucket that Unio owns, in
+three steps: build the R2 path, copy and check every file, then switch each
+office over in one planned evening. No file is lost along the way.
+
+**Why.** Offices can't tell whether to work in the site or in the Drive folder,
+or which one is right; the same drawings sit in their working folders and again
+in the Unio folders; and the copies clutter Drive search and count against the
+office's Google storage. Done means the site is the only place project files are
+managed, every file in Drive today is in R2 and checked, and offices no longer
+need to connect Google to use Unio. The Drive code (`backend/storage/google.py`,
+`google_connect.py`) stays in the repo for the first days' Drive backup below.
+
+**What changes most.** Drive is the file database today: the app stores no list
+of files, each page lists the stage folders live (A10), and versions, sections,
+hidden and archived files, covers and comparisons are read from names and folders
+(A25). On R2 the app keeps its own file tables, and names live only there.
+
+| Convention in Drive | Meaning | On R2 |
+| --- | --- | --- |
+| Stage folder, one level of subfolders | Stage and its sections | `stage_id`; a `file_sections` row |
+| `Planta v3.pdf` | Version 3 of a document (A25) | A `file_versions` row |
+| `_arquivados` subfolder, or a leading `_` (the way before 21 Nov 2026) | "Ocultar do cliente": off the page for staff and clients alike | `archived_at` and `hidden_at` |
+| `_capa` | Project cover | a `cover` file; `projects.cover_file_id` points at it |
+| `(antes)` / `(depois)` | Before-and-after pair (A46) | a `file_comparisons` row |
+
+**Storage.** One private R2 bucket per environment (staging, production), shared
+by every office and kept apart by the tenant ID at the start of each key. Object
+keys are `t/<tenant id>/v/<version id>`, and thumbnails
+`t/<tenant id>/thumb/<version id>/<size>.webp`, so renaming, hiding, archiving and
+moving touch no bytes. The server always builds a key from the office it knows,
+never from a path the browser sends, and a test holds it to that. No office needs
+its files in a particular region. R2's per-bucket limits apply to managing the
+bucket, not to reading and writing files; if one ever matters, an office's prefix
+can be copied to its own bucket. R2 becomes a fourth version of the `Storage`
+interface (`backend/storage/base.py`), with the writes it lacks today.
+
+**Uploads.** The app checks the request (as A31) and returns a presigned PUT URL
+valid for a few minutes; the browser sends the bytes straight to R2, so nothing
+passes through Cloud Run. At most 500 MB a file (100 MB on Drive). A large file
+goes up in parts, each with its own presigned URL, so an interrupted upload
+resumes where it stopped, as Google's resumable uploads do today. When the
+browser reports success, the app checks the object's size, sets the version's
+`ready_at` (pages show ready versions only) and records the "file published"
+event (A28) then and there. That event is what the maintenance pass's scan of
+Drive (A10) records today, so emails, the updates feed and "Atualizado" work as
+before, with no scan. The server never pulls a whole file just to check it: the
+upload's SHA-256 is computed when the thumbnail job reads the file anyway (Fabio,
+14 Dec 2026).
+
+**Downloads and previews.** The bucket is never public. After its usual access
+check (page password, share link, staff session) the app signs a short-lived GET
+URL and the browser downloads from R2 directly, so downloads no longer stream
+through Cloud Run (A11) and R2 charges nothing for them. Object keys carry no
+name, so each signed link sets the download's file name. Links are signed for
+fixed time windows, so within one a page gets the same link and the browser
+reuses a thumbnail it already has. Signed links show R2's own address: presigned
+links don't work on our own domain. The bucket needs a CORS rule for browser
+uploads, which is infrastructure and needs approval. Portfolio photos keep going
+through the app's resize path and the CDN cache.
+
+**Thumbnails.** Drive makes previews today, PDFs included; R2 makes none. The app
+makes them after upload: images with Pillow, PDFs from their first page with
+`pypdfium2` (PyMuPDF's AGPL licence would reach the app's source). A frame of each
+video comes soon after phase 1, a to-do (it needs a video tool in the app's
+image). Until one exists the page shows the file-type icon; a backfill job makes
+them for migrated files.
+
+**What the Drive-only rules become.** "Only files the app created" (`drive.file`)
+no longer applies, so staff rename, hide, move and archive every file (A25, A31,
+A34). Versions are `file_versions` rows, not `vN` parsed from names. Hiding and
+archiving set `hidden_at` or `archived_at` on the file's row; nothing moves. There
+is still no delete (A31): an archived file keeps its bytes. Deleting for real
+comes only with an office leaving (section 24).
+
+**What points where.** Covers, logos and portfolio media point at the file and
+get its latest version. Share links keep the exact versions picked, as today
+(A37): "Atualizar link" moves them to newer ones.
+Comments are stored against the version they were written on. How the page shows
+them (every version's comments labelled by version, or the current version's by
+default with a tab for all) is decided later and doesn't change the storage.
+
+#### Schema
+
+Every table follows the repo's conventions: UUID `id`, `tenant_id` under the
+tenant isolation already in place, `created_at` (and `updated_at` where rows
+change).
+
+**`file_sections`**: the one level of sections inside a stage, so renaming a
+section changes one row and sections have an order. The migration flags any
+deeper folder in Drive rather than flattening it.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `stage_id` | uuid → `project_stages` | not null |
+| `name` | text | unique within the stage |
+| `position` | int | display order |
+| `hidden_at` | timestamptz, null | "Ocultar seção" |
+
+**`files`**: one row per file, logos and portfolio photos included, so no file is
+ever loose. Renaming, hiding, archiving or moving a file changes this one row,
+whatever its number of versions.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `purpose` | enum `project`, `cover`, `logo`, `portfolio` | what the file belongs to |
+| `project_id` | uuid → `projects`, null | required for `project` and `cover`, empty otherwise |
+| `stage_id` | uuid → `project_stages`, null | required for `project` only |
+| `section_id` | uuid → `file_sections`, null | optional, and only within its stage |
+| `name` | text | display name without extension ("Planta Térreo") |
+| `extension` | text | lowercase ("pdf", "dwg") |
+| `hidden_at` | timestamptz, null | hidden from the client |
+| `archived_at` | timestamptz, null | archived |
+| `created_by` | uuid → users, null | null for files brought over by the migration |
+
+A database check keeps stage and section empty when there is no project. Name and
+extension together are unique within a stage and section among files not
+archived (`Planta.pdf` and `Planta.dwg` are two files, as today), so two
+"Planta.pdf" can't sit side by side. Hidden and archived stay two dates: hidden means clients
+can't see it, archived means it's out of the way, and a file can be both.
+
+**`file_versions`**: one row per version; rows never change once ready.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `file_id` | uuid → `files` | not null |
+| `number` | int | 1, 2, 3; unique per file; current = highest ready |
+| `object_key` | text | `t/<tenant id>/v/<version id>`, unique |
+| `size` | bigint | bytes, at most 500 MB |
+| `content_type` | text | |
+| `sha256` | text, null | computed by the migration as it copies, and for an upload when its thumbnail is made |
+| `ready_at` | timestamptz, null | null while the browser uploads; pages show ready versions only |
+| `created_by` | uuid → users, null | |
+| `drive_id` | text, null | the Drive file it came from, or the backup's copy |
+| `drive_synced_at` | timestamptz, null | the first days' backup: when this version reached Drive |
+
+**`file_comparisons`**: before-and-after pairs (A46).
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `before_file_id` | uuid → `files` | same stage as the after file |
+| `after_file_id` | uuid → `files` | a file is in one pair at most |
+
+**Office settings**: two columns on the office.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `file_store` | enum `drive`, `r2` | default `drive`; flipped on the switch evening |
+| `drive_backup` | bool | default false; an operator turns it on for a few days after the switch |
+
+**References that change** from a Drive ID (text) to a row. Each new column sits
+beside the old one during the move; the old ones are dropped only after both
+offices have switched and been stable for a while, so switching back keeps
+working.
+
+| Where | Today | Becomes |
+| --- | --- | --- |
+| `comments` | `item_id` | `version_id` → `file_versions` |
+| `share_link_files` | `item_id` | `file_id` → `files` and `version_id` → `file_versions`, the version picked (A37) |
+| `project_events` | `item_id` | `file_id` → `files` |
+| `projects` | `cover_file_id`, `cover_folder_id` | `cover_file_id` → `files`; the folder goes away |
+| `projects`, `project_stages` | `folder_id` | dropped after both offices switch |
+| `office_profiles` | 3 logo IDs, `brand_folder_id` | 3 IDs → `files`; the folder goes away |
+| `portfolio_photos`, `portfolio_videos`, `portfolios` | `file_id`, `poster_file_id`, `folder_id` | → `files`; the folder goes away |
+| `project_files_seen` | file ID | dropped: `files.created_at` says what's new |
+
+#### Phase 1: build the R2 path
+
+The two file tables and the others above, an R2 `Storage`, and R2 uploads,
+downloads and thumbnails, all behind the office's `file_store`. Every office stays
+on `drive` until its own switch evening, so nothing changes for anyone while this
+is built.
+
+There is no double write. With two active offices, both working closely with the
+team, a short planned switch per office is simpler than keeping Drive and R2 in
+step (Fabio, 9 Dec 2026): no copy into Drive on every write, no nightly comparison
+and no third "both" mode. The way back is the first days' Drive backup, below.
+
+Phase 1 is done when an office switched to `r2` on staging works end to end:
+upload, new version, rename, hide, move, archive, cover, share link, comments,
+portfolio and logo.
+
+#### Phase 2: the migration command
+
+A command (`make migrate-storage OFFICE=<slug>`, in `backend/commands/`) copies
+one office's Drive files into R2 and the file tables, checks every byte, and gives
+the same result however often it runs. Per office:
+
+1. **Walk the tree** from the office's root folder: projects, stages, sections,
+   `_arquivados`, `_capa`, the brand folder, portfolio folders. Hidden and
+   archived items are included, since nothing may be lost.
+2. **Turn names into rows** with the same rules the page uses today: stage and
+   section from the folder, one file per document and a version per `vN` name,
+   comparisons from "(antes)"/"(depois)". Anything in `_arquivados` or named with
+   a leading `_` gets both `archived_at` and `hidden_at`: both are "Ocultar do
+   cliente" today, shown to nobody, so restoring one later doesn't show it to
+   the client. Old `_project` metadata files are not copied. Two files claiming
+   the same version of a document, which the page shows apart today, stay two
+   files: the second gets " (2)" after its name and is listed in the report.
+3. **Copy the bytes** not already in R2 (matched by `drive_id`), streaming from
+   Drive to R2 without holding a whole file in memory. Nothing is converted
+   (Fabio, 9 Dec 2026). No files are made straight in Drive (Fabio, 14 Dec 2026),
+   so there should be no Google Docs, Sheets, Slides or shortcuts: anything
+   other than a plain file or folder is listed in the report and not copied.
+4. **Verify** each copy: size always, Drive's MD5 against R2's ETag for
+   single-part uploads, and a SHA-256 computed while streaming. A mismatch is
+   copied again, then reported if it still fails.
+5. **Fill the new references** from the Drive IDs in the tables above (comments,
+   share links, events, covers, logos, portfolio). The Drive ID stays in
+   `file_versions.drive_id`.
+6. **Report** files found, copied, skipped (already there) and failed, and the
+   bytes, per project. `--dry-run` walks and reports without writing.
+
+It is read-only on Drive (never renames, moves or deletes a Drive file);
+idempotent, so it can be stopped, resumed and run again just before the switch;
+throttled and retried within Drive's limits, one office at a time; and runs on
+staging, with a copy of real offices' structures, before production. Two offices
+with a few projects each are small enough to run it from a developer's machine.
+
+#### Phase 3: the switch, one evening per office
+
+1. Agree the evening with the office, and ask them not to upload or change files,
+   on the site or in the Unio Drive folder, during it.
+2. Run the migration a last time. Its report must show every file copied, every
+   checksum matching and no reference left without its new row. Its comparison
+   mode then builds every project page twice, from Drive and from R2, and lists
+   any difference in files, names, versions, sections, hidden items, comments or
+   share links. The office switches only when there is none.
+3. Set the office's `file_store` to `r2`, turn on `drive_backup`, and check a
+   project page, a download, a share link, the comments and the portfolio.
+4. Tell the office it's done and that its Unio Drive folder is no longer where
+   its files live. The folder stays as it is: Unio never deletes, moves or
+   cleans up anything in an office's Drive (Fabio, 9 Dec 2026).
+
+Without a double write, confidence comes from the checks before the switch: the
+staging run, the checksums, the page-by-page comparison and the smoke checks.
+
+The privacy policy's "Com quem compartilhamos" (`backend/web/legal.py`), which
+says files sit in each office's Google Drive, names Cloudflare, and the terms say
+that Unio stores the office's files, in the same release as the first switch. No office needs a particular region, and Cloudflare is in the
+same position as Google Cloud and PostHog today (Fabio, 14 Dec 2026, LGPD).
+
+Once every office is on R2, these go away: the Drive connect step in onboarding,
+the "files added in Drive" scan
+(A10), the `drive.file` limits on renaming and moving, and the reader identity's
+access (A04).
+
+#### Drive backup for the first days
+
+For a few days after each office's switch, while we're not yet sure of the new
+path, a job copies new files and versions from R2 into the office's Unio Drive
+folder, as the way back (Fabio, 14 Dec 2026). It is not a feature: offices never
+see it, an operator turns it on (`drive_backup`) at the switch and off once the
+office is settled. A paid "back up to Google Drive" is a [future
+idea](future-ideas.md).
+
+- **One way, R2 to Drive.** The site never reads Drive after the switch, so
+  nothing done in Drive can break Unio.
+- **New files and versions only.** Each maintenance pass copies the versions
+  whose `drive_synced_at` is empty into their stage folder, in today's layout
+  (sections as subfolders, `vN` names), and stores each copy's Drive ID on its
+  version row. A failed copy is picked up next pass. Renames, hides, moves and
+  archives during those days do not reach Drive.
+- **Never deletes or changes anything already in Drive.**
+- It reuses the Drive code in the repo (`google_connect.py`, the office's
+  `drive.file` grant).
+
+#### Risks and rollback
+
+The largest risk is a reference left on a Drive ID: a comment, share link or cover
+that no longer finds its file. The migration's report counts these, and the switch
+waits until there are none.
+
+| Risk | What guards against it |
+| --- | --- |
+| A file added straight into Drive after the last migration run | Re-run just before the switch; uploads paused during the switch evening |
+| A copy that differs from the original | Size, MD5 and SHA-256 checks; mismatches copied again, then reported |
+| Version grouping changes (names that looked like one document) | The page's own rules; dry-run report reviewed per office before the switch |
+| PDF thumbnails missing or slow | File-type icon until the thumbnail exists; a backfill for migrated files |
+| A presigned link shared outside | Expiry in minutes, and the app's access check before every signature |
+| Files deleted from R2 by a bug or a leaked key, once R2 is the only copy | A bucket rule that blocks deleting objects for a period, and an app key that can't delete (Fabio, 14 Dec 2026); set up with the bucket |
+
+**Rollback:** while the backup runs, the office's Drive folder holds every file,
+new ones included. Setting its `file_store` back to `drive` returns it to reading
+from Drive with no file lost; renames, hides, moves and archives made since the
+switch are lost, and a file hidden since then shows again until it is hidden in
+Drive. Comments on versions map back through `file_versions.drive_id`. Once the
+backup stops, problems are fixed on R2 rather than by going back.
 
 ## 16. Branding, accessibility and language
 
@@ -2086,6 +2390,9 @@ Freeze mutations, export/reconcile those changes or roll back to a compatible
 new-backend build; do not blindly point customers to stale metadata. Raw Drive
 files remaining intact does not mean the whole product is safely rolled back.
 
+Moving an office's files from Drive to R2 (A50) is a separate migration with its
+own command, checks, switch evening and rollback: see section 15.
+
 ## 21. Operations, privacy and recovery
 
 Expose office-facing read/write connection health, last successful sync, pending
@@ -2340,13 +2647,16 @@ choices need an owner before their corresponding feature ships:
 | Staff app building blocks | Evaluate SVAR React File Manager, Uppy and the Google Picker (section 11) against a custom screen | Slice 3 |
 | Password setter | Office owner/member; viewers cannot change it | Access UI implementation |
 | Digest semantics | Trailing 45-minute quiet period with a 2-hour maximum hold; quiet period configurable 5–120 minutes | Confirmed for the pilot by Fabio, 16 Oct 2026 (A32); revisit with the first office's real upload sessions. The per-office setting is deferred: the pilot uses one value for every office, set in the operator dashboard's "Configurações" → "Avisos" (A48; 45 minutes and 2 hours by default) |
-| External file write limitations | Say where to make the change (A34); explicit authorization through the Picker later | Live Google acceptance |
-| Revision retention promise | Separate `vN` files for website revisions (A25); no guarantee for overwritten Drive history | Versioning UI copy |
-| Download model | Streaming proxy by default, optional authorized Drive link | Hosting/load test |
-| Cloud identity operations | Reader per office via managed credentials where practical | White-glove onboarding |
-| Account configurations officially supported | Personal My Drive first, add each Workspace type after proof | Each office onboarded |
+| External file write limitations | Settled by A50: on R2 staff change every file; until an office's switch, say where to make the change (A34) | Each office's switch |
+| Revision retention promise | Settled by A50: every version is its own `file_versions` row and object, never changed once ready; overwritten Drive history was never promised | Versioning UI copy |
+| Download model | Settled by A50: a short-lived presigned R2 link after the app's access check; the streaming proxy (A11) only while an office is on Drive | Phase 1 of the move |
+| Cloud identity operations | Settled by A50: no reader identity on R2; an office with the Drive backup uses its own grant | Each office's switch |
+| Account configurations officially supported | Personal My Drive first, each Workspace type after proof; no longer needed once offices are on R2 (A50) | Each office onboarded before the move |
 | Paid tier limits and archive behavior | Active projects primary; manual billing initially | Paid rollout |
 | Who may generate proposals and see fees | Every staff member for now (A42); owners only may come later | After pilot feedback |
+| How a file's comments show across versions | Stored against a version (A50); the page shows every version's comments labelled by version, or the current version's with a tab for all | Phase 1 of the move to R2 |
+| When the old Drive ID columns are dropped | After both offices have been on R2 and stable for a while (A50) | After the second switch |
+| An office's files when it leaves | They are no longer in its own Drive (A50): an export of all its files, then deletion by an operator once the protection period allows. The terms say Unio stores them | Before an office leaves; at the latest the paid rollout |
 
 A completed plan is not proof of these features. Keep a release checklist with
 links to test results, live sandbox evidence, migration reports and approval for

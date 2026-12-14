@@ -141,6 +141,8 @@ decision in the [decision changelog](decision-changelog.md).
   by its clean name ("Planta.pdf" for `Planta v3.pdf`), so such a link opens the
   current version. Fabio, 18 Oct 2026:
   "we can wait for A25".
+- On R2 (A50, 14 Dec 2026) every file has a lasting ID in the `files` table, so
+  such a link can name the file itself and survive renames and moves.
 
 ## Sharing files with a supplier by link
 
@@ -161,6 +163,16 @@ link that takes in a stage's future files.
   connected at once while the copy runs. Things to work out: large offices
   (a background job with progress), hidden files and versions keeping their
   meaning, and what clients see while it runs.
+
+## Back up to Google Drive
+
+- A paid add-on: copy an office's files from Unio's storage (R2, A50) into a
+  folder of its Google Drive, one way, so it keeps its own copy. Fabio, 9 and 14
+  Dec 2026: the move to R2 uses such a copy only for a few days after each
+  switch, as the way back; as a feature for offices it comes later.
+- The first days' job copies only new files and versions. A feature would also
+  mirror renames, hides, moves and archives, which Google allows the app only on
+  files it created, so it may need its own folder that the app made.
 
 ## Signup links for new offices
 
