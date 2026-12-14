@@ -64,12 +64,10 @@ class Settings(BaseSettings):
     google_oauth_redirect_uri: str = "http://127.0.0.1:5173/api/drive/callback"
     # The Google identity office folders are shared with for reading.
     drive_reader_identity: str | None = None
-    # Unio's own file store (A50): the environment's private R2 bucket and an API
-    # key for it. Unset locally and until the bucket is set up.
-    r2_account_id: str | None = None
-    r2_access_key_id: str | None = None
-    r2_secret_access_key: str | None = None
-    r2_bucket: str | None = None
+    # Unio's own file store (A50): the environment's private Cloud Storage bucket
+    # (`arq-proj-portal-staging-files`, `arq-proj-portal-files`). No key: the app
+    # reaches it as its own Google identity. Unset locally.
+    files_bucket: str | None = None
 
     # The operator dashboard (A38): Unio's own address, where /admin answers (never
     # an office's address, except staging's, which serves both), and the Google
