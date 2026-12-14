@@ -34,7 +34,7 @@ class Feature(StrEnum):
 
 
 class FileStore(StrEnum):
-    """Where an office's files live (A50). Each office stays on Drive until its
+    """Where a tenant's files live (A50). Each tenant stays on Drive until its
     own switch evening; an operator flips it."""
 
     DRIVE = "drive"  # its Google Drive folder, listed live (A10)
@@ -72,9 +72,9 @@ class Tenant(IdMixin, TimestampsMixin, Base):
     file_store: Mapped[FileStore] = mapped_column(
         TextEnum(FileStore), server_default=text("'drive'")
     )
-    # For a few days after the office's switch to R2, new files and versions are
+    # For a few days after the tenant's switch to R2, new files and versions are
     # also copied into its Drive folder, as the way back (A50). Not a feature
-    # offices see: an operator turns it on and off.
+    # tenants see: an operator turns it on and off.
     drive_backup: Mapped[bool] = mapped_column(server_default=text("false"))
 
     domains: Mapped[list[TenantDomain]] = relationship(back_populates="tenant")

@@ -1,8 +1,8 @@
-"""The file list for offices whose files live in R2 (A50, plan section 15).
+"""The file list for tenants whose files live in R2 (A50, plan section 15).
 
 On Drive the folders are the file list (A10, A25); on R2 these tables are: a
 file's name, place, hidden and archived state live in its `files` row, its bytes
-in one object per version, keyed by the office and the version's id only, so
+in one object per version, keyed by the tenant and the version's id only, so
 renaming, hiding, archiving and moving never touch the bytes. Nothing here is
 deleted by the app (A31): an archived file keeps its row and its objects.
 """
@@ -42,8 +42,8 @@ class FilePurpose(StrEnum):
 
     PROJECT = "project"  # in a project's stage, maybe in a section
     COVER = "cover"  # a project's cover image
-    LOGO = "logo"  # one of the office's logos
-    PORTFOLIO = "portfolio"  # a photo, video or poster of the office's portfolio
+    LOGO = "logo"  # one of the tenant's logos
+    PORTFOLIO = "portfolio"  # a photo, video or poster of the tenant's portfolio
 
 
 def _created_by_fk(table: str) -> ForeignKeyConstraint:
@@ -131,7 +131,7 @@ class File(IdMixin, TimestampsMixin, TenantOwned, Base):
         _created_by_fk("files"),
         enum_check("purpose", FilePurpose),
         # A project file sits in a stage; a cover belongs to a project and no
-        # stage; logos and portfolio media belong to the office alone.
+        # stage; logos and portfolio media belong to the tenant alone.
         CheckConstraint(
             "CASE purpose"
             " WHEN 'project' THEN project_id IS NOT NULL AND stage_id IS NOT NULL"
@@ -195,7 +195,7 @@ class FileVersion(IdMixin, TimestampsMixin, TenantOwned, Base):
             postgresql_where=text("drive_id IS NOT NULL"),
         ),
         CheckConstraint("number >= 1", name="number_positive"),
-        # The key is made only from the office and the version (A50): never from
+        # The key is made only from the tenant and the version (A50): never from
         # a name or a path a browser sent.
         CheckConstraint(
             "object_key = 't/' || tenant_id::text || '/v/' || id::text", name="object_key_format"
@@ -218,7 +218,7 @@ class FileVersion(IdMixin, TimestampsMixin, TenantOwned, Base):
     created_by: Mapped[uuid.UUID | None] = mapped_column()
     # The Drive file it came from, or the first days' backup's copy of it.
     drive_id: Mapped[str | None] = mapped_column(Text)
-    # When the first days' backup copied it into the office's Drive.
+    # When the first days' backup copied it into the tenant's Drive.
     drive_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
@@ -228,8 +228,8 @@ class FileComparison(IdMixin, TimestampsMixin, TenantOwned, Base):
 
     __tablename__ = "file_comparisons"
     __table_args__ = (
-        # Both files are the office's and in the comparison's stage (a foreign key
-        # is checked across offices, so the office is part of it). Deferred, so
+        # Both files are the tenant's and in the comparison's stage (a foreign key
+        # is checked across tenants, so the tenant is part of it). Deferred, so
         # the three rows can move to another stage in one transaction.
         ForeignKeyConstraint(
             ["tenant_id", "before_file_id", "stage_id"],
