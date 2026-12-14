@@ -65,7 +65,12 @@ an R2-to-Drive backup that also mirrors renames and moves (Google lets the app
 change only files it created; a few days' safety net doesn't need it), the
 backup as an office-facing feature now (a future idea instead), converting Google
 Docs formats during the copy (skipped and reported instead), and cleaning up
-the office's Drive folder afterwards (it stays as it is). Schema approved by
+the office's Drive folder afterwards (it stays as it is), and Google Cloud
+Storage instead of R2 (Fabio, 14 Dec 2026: "R2 for now"; GCS would sign links
+with Cloud Run's own identity, so no keys to keep, and has undelete built in,
+but charges $0.12 a GB downloaded, about $9 against $1 a month today and $56
+against $15 at 25 offices; the storage layer sits behind one interface, so
+moving later stays one pull request). Schema approved by
 Fabio on 14 Dec 2026, the same day he settled LGPD: no office needs a
 particular region, so Cloudflare is named in the privacy policy like Google
 Cloud and PostHog.
