@@ -40,6 +40,9 @@ class Copied:
     already: int = 0  # versions ready from an earlier run
     bytes: int = 0
     failed: list[str] = field(default_factory=list)
+    archived: list[str] = field(default_factory=list)  # gone from Drive since a run
+    # Versions gone from Drive since a run, still in R2: for a person to look at.
+    attention: list[str] = field(default_factory=list)
 
     def lines(self) -> list[str]:
         lines = [
@@ -50,6 +53,12 @@ class Copied:
         if self.failed:
             lines += ["", "Falharam (rode de novo; se persistir, veja o log):"]
             lines += [f"  {line}" for line in self.failed]
+        if self.archived:
+            lines += ["", "Arquivados (apagados do Drive desde a última cópia):"]
+            lines += [f"  {line}" for line in self.archived]
+        if self.attention:
+            lines += ["", "Versões apagadas do Drive que continuam no R2 (verificar):"]
+            lines += [f"  {line}" for line in self.attention]
         return lines
 
 
@@ -64,12 +73,15 @@ async def copy_office(
     plan: Plan, drive, store: ObjectStore, sessionmaker: Callable, tenant_id: uuid.UUID
 ) -> Copied:
     done = Copied()
+    await _archive_vanished(plan, sessionmaker, tenant_id, done)
     sections = await _write_sections(plan, sessionmaker, tenant_id)
     files: dict[int, uuid.UUID] = {}
     for planned in plan.files:
         label = f"{planned.where}: {planned.shown}"
         try:
-            file_id, pending, ready = await _write_file(planned, sections, sessionmaker, tenant_id)
+            file_id, pending, ready = await _write_file(
+                planned, sections, sessionmaker, tenant_id, done
+            )
         except IntegrityError:
             done.failed.append(f"{label} (não coube nas regras do banco)")
             continue
@@ -136,7 +148,7 @@ class Regrouped(Exception):
 
 
 async def _write_file(
-    planned: PlannedFile, sections: dict[int, uuid.UUID], sessionmaker, tenant_id
+    planned: PlannedFile, sections: dict[int, uuid.UUID], sessionmaker, tenant_id, done: Copied
 ) -> tuple[uuid.UUID, list[tuple[uuid.UUID, StorageItem]], int]:
     """The file's row, made or brought up to date with Drive, and a row for each
     of its versions. Returns the file's id, the versions still to copy (id and
@@ -168,6 +180,14 @@ async def _write_file(
         file.hidden_at = _keep_or_set(file.hidden_at, planned.hidden)
         file.archived_at = _keep_or_set(file.archived_at, planned.archived)
         await db.flush()
+        gone = await db.scalars(
+            select(FileVersion.number).where(
+                FileVersion.tenant_id == tenant_id,
+                FileVersion.file_id == file.id,
+                FileVersion.drive_id.not_in(list(by_drive)),
+            )
+        )
+        done.attention += [f"{planned.where}: {planned.shown} v{n}" for n in gone]
         pending, ready = [], 0
         for drive_id, version in by_drive.items():
             row = known.get(drive_id)
@@ -200,23 +220,72 @@ def _keep_or_set(when, wanted: bool):
 
 
 async def _write_pairs(plan: Plan, files, sessionmaker, tenant_id, done: Copied) -> None:
+    """The pairs Drive's names make now. Each is written on its own: one that
+    doesn't fit is reported, and the others still written."""
+    wanted = {(files.get(id(p.before)), files.get(id(p.after))) for p in plan.pairs}
     async with _scoped(sessionmaker, tenant_id) as db:
+        # A pair no longer in Drive goes first (its files stay), in stages read
+        # whole: it would otherwise hold its files from a pairing made since.
+        for row in await db.scalars(
+            select(FileComparison).where(
+                FileComparison.tenant_id == tenant_id,
+                FileComparison.stage_id.in_(plan.stages),
+            )
+        ):
+            if (row.before_file_id, row.after_file_id) not in wanted:
+                await db.delete(row)
+        await db.flush()
         for pair in plan.pairs:
+            label = f"{pair.before.where}: comparação {pair.title}"
             before, after = files.get(id(pair.before)), files.get(id(pair.after))
             if before is None or after is None:
-                done.failed.append(f"{pair.before.where}: comparação {pair.title}")
+                done.failed.append(label)
                 continue
-            row = await db.scalar(
-                select(FileComparison).where(FileComparison.before_file_id == before)
+            try:
+                async with db.begin_nested():
+                    row = await db.scalar(
+                        select(FileComparison).where(
+                            FileComparison.tenant_id == tenant_id,
+                            FileComparison.before_file_id == before,
+                        )
+                    )
+                    if row is None:
+                        row = FileComparison(tenant_id=tenant_id, before_file_id=before)
+                        db.add(row)
+                    row.after_file_id = after
+                    row.stage_id = pair.before.stage_id
+                    row.title = pair.title
+                    row.before_label = pair.before_label
+                    row.after_label = pair.after_label
+                    await db.flush()
+            except IntegrityError:
+                done.failed.append(f"{label} (não coube nas regras do banco)")
+        await db.commit()
+
+
+async def _archive_vanished(plan: Plan, sessionmaker, tenant_id, done: Copied) -> None:
+    """Files copied by an earlier run and no longer in Drive (put in its trash) are
+    archived first, as the page no longer shows them, which also frees their
+    names for files of the same name made since. Only in stages read whole."""
+    in_drive = {v.item.identity for f in plan.files for v in f.versions}
+    async with _scoped(sessionmaker, tenant_id) as db:
+        rows = await db.execute(
+            select(File, func.array_agg(FileVersion.drive_id))
+            .join(FileVersion, FileVersion.file_id == File.id)
+            .where(
+                FileVersion.drive_id.is_not(None),  # only what came from Drive
+                File.tenant_id == tenant_id,
+                File.stage_id.in_(plan.stages),
+                File.archived_at.is_(None),
             )
-            if row is None:
-                row = FileComparison(tenant_id=tenant_id, before_file_id=before)
-                db.add(row)
-            row.after_file_id = after
-            row.stage_id = pair.before.stage_id
-            row.title = pair.title
-            row.before_label = pair.before_label
-            row.after_label = pair.after_label
+            .group_by(File.id)
+        )
+        for file, drive_ids in rows:
+            if not set(drive_ids) & in_drive:
+                file.archived_at = func.now()
+                file.hidden_at = file.hidden_at or func.now()
+                shown = f"{file.name}.{file.extension}" if file.extension else file.name
+                done.archived.append(shown)
         await db.commit()
 
 
@@ -225,13 +294,19 @@ async def _write_pairs(plan: Plan, files, sessionmaker, tenant_id, done: Copied)
 
 async def _copy_version(item, version_id, drive, store, sessionmaker, tenant_id) -> bool:
     """Streams the version from Drive into R2 and checks it; tried twice. Marks
-    the row ready only when the bytes are in and match."""
-    key = version_key(tenant_id, version_id)
+    the row ready only when the bytes are in and match. A key is written once
+    (the bucket's lock blocks overwriting, A50): when something is already
+    there, from a stopped run or a copy that didn't match, the unready row is
+    replaced by a fresh one, with a new id and so a new key."""
     for _attempt in range(2):
+        if await store.size_of(version_key(tenant_id, version_id)) is not None:
+            version_id = await _fresh_row(version_id, sessionmaker, tenant_id)
         try:
             download = await drive.download(item)
             try:
-                stored = await store.put(key, download.chunks, item.mime_type)
+                stored = await store.put(
+                    version_key(tenant_id, version_id), download.chunks, item.mime_type
+                )
             finally:
                 await download.aclose()
         except StorageError:
@@ -240,12 +315,42 @@ async def _copy_version(item, version_id, drive, store, sessionmaker, tenant_id)
             async with _scoped(sessionmaker, tenant_id) as db:
                 await db.execute(
                     update(FileVersion)
-                    .where(FileVersion.id == version_id)
+                    .where(FileVersion.tenant_id == tenant_id, FileVersion.id == version_id)
                     .values(sha256=stored.sha256, ready_at=func.now())
                 )
                 await db.commit()
             return True
     return False
+
+
+async def _fresh_row(version_id, sessionmaker, tenant_id) -> uuid.UUID:
+    """The same unready version under a new id. Nothing points at an unready row
+    yet; the owner login commands use may delete it (the app's may not)."""
+    async with _scoped(sessionmaker, tenant_id) as db:
+        old = await db.scalar(
+            select(FileVersion).where(
+                FileVersion.tenant_id == tenant_id,
+                FileVersion.id == version_id,
+                FileVersion.ready_at.is_(None),
+            )
+        )
+        new_id = uuid.uuid4()
+        fields = {
+            name: getattr(old, name)
+            for name in ("file_id", "number", "size", "content_type", "created_by", "drive_id")
+        }
+        await db.delete(old)
+        await db.flush()
+        db.add(
+            FileVersion(
+                id=new_id,
+                tenant_id=tenant_id,
+                object_key=version_key(tenant_id, new_id),
+                **fields,
+            )
+        )
+        await db.commit()
+    return new_id
 
 
 def _matches(item: StorageItem, stored) -> bool:

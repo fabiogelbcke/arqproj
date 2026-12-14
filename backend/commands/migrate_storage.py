@@ -570,8 +570,13 @@ def _free(name: str, taken: set[str], limit: int) -> str:
 # -- the report ---------------------------------------------------------------------
 
 
-def report(plan: Plan, office: str) -> str:
-    lines = [f"Escritório {office}: o que a mudança para o R2 faria (nada foi escrito).", ""]
+def report(plan: Plan, office: str, copying: bool = False) -> str:
+    header = (
+        f"Escritório {office}: o que vai para o R2 (a cópia segue abaixo)."
+        if copying
+        else f"Escritório {office}: o que a mudança para o R2 faria (nada foi escrito)."
+    )
+    lines = [header, ""]
     by_project: dict[uuid.UUID | None, list[PlannedFile]] = defaultdict(list)
     for file in plan.files:
         by_project[file.project_id].append(file)
@@ -662,7 +667,7 @@ async def run(slug: str, settings: Settings, copy: bool = False) -> str:
             tenant_id, storage, office = await read_office(sessionmaker, slug, settings, google)
             plan = await plan_office(storage, office)
             settle_names(plan)
-            text = report(plan, slug)
+            text = report(plan, slug, copying=store is not None)
             if store is not None:
                 copied = await copy_office(plan, storage, store, sessionmaker, tenant_id)
                 text = "\n".join([text, *copied.lines()])
