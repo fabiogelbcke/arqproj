@@ -55,7 +55,7 @@ How to read it:
   - **active projects**: section 22's axis; grows with the office's success and
     roughly with what it costs us;
   - **data stored**: costs us nothing while files stay in the office's Drive;
-    it only matters with our own storage (~US$0.015 a GB on R2);
+    it only matters with our own storage (~US$0.02 a GB on Google Cloud Storage, A50);
   - **download traffic**: what actually costs us (~US$0.12 a GB), but the
     office doesn't control how much its clients download. Better as a generous
     fair-use limit than as the thing a tier sells.

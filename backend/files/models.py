@@ -1,6 +1,6 @@
-"""The file list for tenants whose files live in R2 (A50, plan section 15).
+"""The file list for tenants whose files live in Unio's bucket (A50, plan section 15).
 
-On Drive the folders are the file list (A10, A25); on R2 these tables are: a
+On Drive the folders are the file list (A10, A25); on the bucket these tables are: a
 file's name, place, hidden and archived state live in its `files` row, its bytes
 in one object per version, keyed by the tenant and the version's id only, so
 renaming, hiding, archiving and moving never touch the bytes. Nothing here is
@@ -172,7 +172,7 @@ class File(IdMixin, TimestampsMixin, TenantOwned, Base):
 
 
 class FileVersion(IdMixin, TimestampsMixin, TenantOwned, Base):
-    """One version of a file: one object in R2. The current version is the
+    """One version of a file: one object in the bucket. The current version is the
     highest number that is ready. Its bytes never change once ready."""
 
     __tablename__ = "file_versions"
