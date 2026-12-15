@@ -38,7 +38,7 @@ class FileStore(StrEnum):
     own switch evening; an operator flips it."""
 
     DRIVE = "drive"  # its Google Drive folder, listed live (A10)
-    R2 = "r2"  # Unio's bucket, listed from the file tables
+    BUCKET = "bucket"  # Unio's bucket (Google Cloud Storage), listed from the file tables
 
 
 class Locale(StrEnum):
@@ -72,7 +72,7 @@ class Tenant(IdMixin, TimestampsMixin, Base):
     file_store: Mapped[FileStore] = mapped_column(
         TextEnum(FileStore), server_default=text("'drive'")
     )
-    # For a few days after the tenant's switch to R2, new files and versions are
+    # For a few days after the tenant's switch to the bucket, new files and versions are
     # also copied into its Drive folder, as the way back (A50). Not a feature
     # tenants see: an operator turns it on and off.
     drive_backup: Mapped[bool] = mapped_column(server_default=text("false"))

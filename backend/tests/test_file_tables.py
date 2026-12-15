@@ -145,7 +145,7 @@ async def test_a_section_belongs_to_a_stage_of_its_tenant(db_session, alinea, no
 
 
 async def test_a_stage_with_files_is_not_removed_with_them(db_session, alinea, place):
-    """Removing a stage leaves its files in Drive today; on R2 the stage stays
+    """Removing a stage leaves its files in Drive today; on the bucket the stage stays
     until its files are dealt with, rather than losing them."""
     _project, stage = place
     await added(db_session, project_file(alinea, stage))
@@ -395,6 +395,23 @@ async def test_every_tenant_starts_on_drive_without_a_backup(db_session, alinea)
     await db_session.refresh(alinea)
     assert alinea.file_store is FileStore.DRIVE
     assert alinea.drive_backup is False
+
+
+@pytest.mark.parametrize("store", list(FileStore))
+async def test_the_database_accepts_every_file_store_the_app_knows(db_session, alinea, store):
+    await db_session.execute(
+        text("UPDATE tenants SET file_store = :store WHERE id = :id"),
+        {"store": store.value, "id": alinea.id},
+    )
+    await db_session.flush()
+
+
+async def test_the_providers_name_is_no_longer_a_file_store(db_session, alinea):
+    """0062 renamed `r2` to `bucket`: the value names no provider (A50)."""
+    change = db_session.execute(
+        text("UPDATE tenants SET file_store = 'r2' WHERE id = :id"), {"id": alinea.id}
+    )
+    await assert_refused(db_session, change, "ck_tenants_file_store_known")
 
 
 async def test_an_unknown_file_store_is_refused(db_session, alinea):
