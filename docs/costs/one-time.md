@@ -25,7 +25,7 @@ something else.
 
 | Extra | Work | Then |
 | --- | --- | --- |
-| Our own file storage (R2) | ~2–3 weeks | [storage-strategy.md](../storage-strategy.md#c-our-own-storage) |
+| Our own file storage (Google Cloud Storage, A50; under way) | ~2–3 weeks | [storage-strategy.md](../storage-strategy.md#c-our-own-storage) |
 | Each more cloud provider (OneDrive, Dropbox) | ~2–3 weeks | Upkeep as their APIs change |
 | WhatsApp updates | ~1–2 weeks | Template approvals with Meta |
 | WhatsApp file bot | ~3–5 weeks, after the updates | Cloud Tasks queue (a change to A09) |

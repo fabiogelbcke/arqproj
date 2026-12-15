@@ -19,6 +19,45 @@ a new entry too.
 
 ---
 
+## 2026-12-14 — A50 revised: Google Cloud Storage instead of Cloudflare R2
+
+**Was:** (the entry below, the same day) one Cloudflare R2 bucket per
+environment, reached with an R2 access key in the app's settings; browser
+uploads through presigned PUT links, large files in S3 multipart parts; a bucket
+rule blocking deletes on `t/*/v/`; `tenants.file_store` `drive` or `r2`. The R2
+store (`backend/storage/objects.py` on boto3) merged as #254. Google Cloud
+Storage had been set aside "for now" on an estimate of "$9 against $1 a month
+today".
+
+**Now:** one Google Cloud Storage bucket per environment, in `us-east1` beside
+Cloud Run. The app reaches it as its own Cloud Run service identity, with no
+access key: it signs download links through Google's signing API and starts
+resumable upload sessions that the browser sends to. That identity may create
+and read objects but not delete them, and Cloud Storage needs delete permission
+to overwrite, so every key is written once; soft delete keeps anything deleted
+restorable for 30 days, in place of R2's rule. Copies are checked against the
+MD5 Cloud Storage records for each object, whatever its size (each is written
+in one upload, never composed). `file_store`
+becomes `drive` or `bucket` (migration 0062), so a later change of provider
+needs no schema change. The privacy policy says Google Cloud, not Cloudflare.
+
+**Why:** Fabio, 14 Dec 2026, after measuring. The earlier estimate used the cost
+comparison's planning budget of 60 GB downloaded a month. PostHog's
+`file_transfer` events show 0.17 GB in November and 0.23 GB from 1 to 14
+December, both offices together, and Cloud Run sent 0.57 GB to the internet in
+the 30 days to 14 December. Cloud Storage's free tier includes 100 GB of
+downloads a month from `us-east1` (Google's free-tier page, read 14 Dec 2026),
+so downloads cost nothing on either, and storage is $0.020 a GB-month against
+R2's $0.015: about $1.90 against $1.35 a month at 100 GB. With the cost even,
+Google wins on simplicity: no key to keep or rotate (R2 seemed to offer no key
+without delete), deleted files restorable, one provider and one bill.
+Rejected: staying on R2 (its free downloads matter only past about 100 GB a
+month, some 500 times today's volume; worth revisiting then), and reaching Cloud
+Storage through its S3-compatible API with HMAC keys to keep the R2 code (that
+brings keys back). Moving later stays cheap: the database is the file list,
+object keys and `file_store` name no provider, the R2 store is in git history
+(#254), and copying out costs $0.12 a GB past the free 100 GB a month.
+
 ## 2026-12-14 — A50 (revising A04, A10, A11, A25, A31, A34, A45, A46): project files move from Drive to Cloudflare R2
 
 **Was:** each office's files lived in its own Google Drive, and Drive was the

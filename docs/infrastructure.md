@@ -63,11 +63,12 @@ GRANT USAGE, CREATE ON SCHEMA public TO "portal-staging-deploy@arq-proj.iam" WIT
 | --- | --- | --- |
 | `portal-staging-deploy@` | staging trigger; admin commands (impersonated) | Artifact Registry writer on `portal`; Cloud Run developer; Cloud SQL client + instance user; log writer; may act as `portal-staging@` |
 | `portal-staging-operator@` | the operator login, through the service's second proxy | Cloud SQL client + instance user; `portal-staging@` may act as it (Token Creator on this account only) |
-| `portal-staging@` | `portal-staging` service | Cloud SQL client + instance user (plus the current site's staging grants from earlier, unused by the new app) |
+| `portal-staging@` | `portal-staging` service | Cloud SQL client + instance user; object creator + viewer on `arq-proj-portal-staging-files`, and Token Creator on itself to sign links (A50) (plus the current site's staging grants from earlier, unused by the new app) |
 
 `portal-production-deploy@` and `portal-production@` have the same permissions
 for production (the deploy account may act as `portal-production@`), plus
-Secret Manager accessor on production's secrets for `portal-production@`.
+Secret Manager accessor on production's secrets for `portal-production@`. The file bucket
+grants are the same, on `arq-proj-portal-files`.
 
 People who run admin commands against staging or production need
 **Service Account Token Creator** on that environment's deploy account
@@ -160,6 +161,29 @@ what an empty production needs):
    HOST=alineaarquitetos.com` and the same for `www.alineaarquitetos.com`, which
    redirect to the primary address (25 Oct 2026, A23), then `make staff
    ENV=production …`.
+
+## File buckets (A50)
+
+Created 14 Dec 2026 (Fabio approved): `arq-proj-portal-staging-files` and
+`arq-proj-portal-files`, Cloud Storage, `us-east1`, Standard. Nothing uses them
+until an office's `file_store` is `bucket` (plan section 15).
+
+- **Private:** uniform bucket-level access, public access prevention enforced.
+  Browsers reach objects only through links the app signs.
+- **Delete protection:** each app identity has object creator + viewer on its
+  own bucket and no storage role on the project, so it can't delete or
+  overwrite an object. Soft delete keeps a deleted object restorable for 30
+  days (`gcloud storage objects list --soft-deleted`, then `restore`).
+- **Signing:** each app identity has Token Creator on itself, so it signs
+  links through Google's signing API without a private key.
+- **The migration command** (`make migrate-storage … COPY=1`) runs on a laptop.
+  Planned: it acts as `portal-<env>@` (Drive folders are shared with it, and it
+  can't delete), which needs Token Creator on that account for the person
+  running it; not granted yet (plan section 15, phase 2). Until then it uses the
+  person's application default credentials.
+- **CORS** for browser uploads: any origin (the signed link or upload session
+  is the credential; no cookies), methods `PUT`, `GET`, `HEAD`, response
+  headers `Content-Type`, `Content-Range`, `Range`, `x-goog-resumable`.
 
 ## Load balancer (A21)
 

@@ -28,8 +28,8 @@ The cost of building each is in [one-time.md](one-time.md#building-the-extras).
 
 | Extra | Cost to us per office, per month | Source |
 | --- | --- | --- |
-| **Our own file storage** (Cloudflare R2) instead of Drive | US$0.75–2.25 for 50–150 GB stored. Downloads from R2 are free, so this **replaces** the US$1.20–3.60 of downloads above: about the same cost overall. | [storage-strategy.md](../storage-strategy.md#c-our-own-storage) |
-| Own storage on Google Cloud Storage instead | ~US$5.90 for 100 GB stored and 20 GB downloaded (also replacing the downloads above) | same |
+| **Our own file storage** (Google Cloud Storage in `us-east1`, A50; under way) instead of Drive | US$1.00–3.00 for 50–150 GB stored (US$0.020 a GB). Browsers download from the bucket, so this **replaces** the US$1.20–3.60 of downloads above; Google's first 100 GB of downloads a month, across all offices, are free, then US$0.12 a GB. Measured: about 0.2 GB a month for both offices (Nov–Dec 2026). | [storage-strategy.md](../storage-strategy.md#c-our-own-storage), [changelog](../decision-changelog.md) |
+| Own storage on Cloudflare R2 instead | US$0.75–2.25 for 50–150 GB stored; downloads always free. The first choice until 14 Dec 2026; cheaper only once downloads pass about 100 GB a month | same |
 | **More cloud providers** (OneDrive, Dropbox) | ~US$0 | [storage-strategy.md](../storage-strategy.md#b-more-cloud-providers) |
 | **WhatsApp updates** (Meta Cloud API) | ~US$1.30–2.60 for a busy office (160–320 utility messages at ~US$0.008 each); +US$0.005 a message through Twilio. The simulation uses US$2. | [whatsapp-updates.md](../whatsapp-updates.md#cost) |
 | **WhatsApp file bot** (same number) | ~US$0: messages to us are free, and all offices share the number's 1,000 free replies a month (~3 per forward); beyond them, the rate card's price, not checked (assumed ~US$0.007 a reply, like utility). Not in the simulation. | [whatsapp-updates.md](../whatsapp-updates.md#cost) |
