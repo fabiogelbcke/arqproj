@@ -337,3 +337,13 @@ async def test_local_objects_are_never_served_when_deployed(app, client, office,
     assert got.status_code == 404
     with pytest.raises(StorageError):  # nor does a missing setting fall back to the disk
         await files_bucket(app)
+
+
+async def test_the_page_may_reach_the_bucket(client):
+    """Shown, and read by the page itself (the portfolio, sharing on a phone): only
+    a deployed office's links leave the app's address, so no local use tells."""
+    from backend.web.painel import CONTENT_SECURITY_POLICY
+
+    rules = {r.split()[0]: r.split()[1:] for r in CONTENT_SECURITY_POLICY.split("; ") if r}
+    for rule in ("img-src", "connect-src"):
+        assert "https://storage.googleapis.com" in rules[rule]

@@ -112,3 +112,18 @@ async def test_file_scan_is_explicit_scoped_and_never_returns_names(
     assert (
         await client.post(path, headers=headers | {"host": "alinea.localhost"})
     ).status_code == 404
+
+
+async def test_a_bucket_offices_files_are_not_counted_from_its_old_drive(
+    client, operators, db_session, monkeypatch
+):
+    """Until the counts read the file tables (A50), none are shown."""
+    headers = await sign_in(client)
+    await db_session.execute(text("UPDATE tenants SET file_store='bucket' WHERE slug='alinea'"))
+
+    async def never(*_args):
+        raise AssertionError("read the old Drive folder")
+
+    monkeypatch.setattr(admin, "_storage", never)
+    answer = await client.post("/api/admin/offices/alinea/file-statistics", headers=headers)
+    assert (answer.status_code, answer.json()["error"]) == (503, "files_moving")
