@@ -15,7 +15,10 @@ FORMATS = ("JPEG", "PNG", "WEBP", "GIF")  # what the page shows as an image
 # takes twice the memory with transparency, so half the pixels. A JPEG opens
 # already reduced, so a camera's largest photos still fit.
 MAX_PIXELS = 30_000_000
-MAX_MEMORY = 320 * 1024 * 1024  # of the server's 512 MB; where the system can hold us to it
+# Of the server's 512 MB, which also holds the app and the original (64 MB at most,
+# thumbnails.MAX_SOURCE). Ordinary files at the limits above take 230 MB in all.
+# Where the system holds us to it; elsewhere the limits above do.
+MAX_MEMORY = 256 * 1024 * 1024
 
 
 def _limit_memory() -> None:

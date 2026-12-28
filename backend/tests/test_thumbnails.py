@@ -3,17 +3,18 @@
 import hashlib
 import io
 import os
+import sys
 import uuid
 
 import anyio
 import pytest
 from fpdf import FPDF
 from PIL import Image
-from sqlalchemy import select, update
+from sqlalchemy import update
 
 from backend.commands import make_thumbnails
 from backend.files import thumbnails
-from backend.files.models import File, FileVersion
+from backend.files.models import File
 from backend.files.thumbnails import Source, Thumbnails
 from backend.storage.base import StorageError, StorageProblem
 from backend.storage.bucket import files_bucket, local_objects
@@ -126,6 +127,22 @@ async def test_what_cannot_be_drawn_keeps_its_icon_and_is_not_tried_each_time(
     assert (await client.get(address, headers=ALINEA)).status_code == 404
 
 
+@pytest.mark.parametrize(
+    ("mode", "size", "drawn"),
+    [("L", (6000, 4990), True), ("L", (6000, 5010), False), ("LA", (5000, 3010), False)],
+)
+async def test_an_image_of_too_many_pixels_is_not_opened(tmp_path, mode, size, drawn):
+    """The server has 512 MB; transparency takes twice the memory."""
+    source = tmp_path / "image.png"
+    Image.new(mode, size).save(source)
+    done = await anyio.run_process(
+        [sys.executable, "-I", str(thumbnails._RENDER), str(source), str(tmp_path), "480"],
+        check=False,
+    )
+    assert (done.returncode == 0) is drawn
+    assert drawn or b"too many pixels" in done.stderr
+
+
 async def test_other_kinds_and_very_large_files_are_never_read(app, monkeypatch):
     async def never(*_args):
         raise AssertionError("read")
@@ -205,4 +222,5 @@ async def test_the_command_makes_an_offices_before_its_switch(app, office, capsy
         assert "alinea: 1 with thumbnails, 1 keep the icon, 0 failed" in capsys.readouterr().out
     assert bucket.path(thumbnail_key(office.tenant, photo.id, 480)).is_file()
     assert not await make_thumbnails.make(app.state.sessionmaker, bucket, "nobody")
-    assert (await office.db.scalar(select(FileVersion.sha256).limit(1))) is None
+    await office.db.refresh(photo)
+    assert photo.sha256 == hashlib.sha256(picture()).hexdigest()

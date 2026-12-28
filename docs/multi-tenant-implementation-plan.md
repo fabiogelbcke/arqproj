@@ -1759,7 +1759,8 @@ browser reports success, the app checks the object's size, sets the version's
 event (A28) then and there. That event is what the maintenance pass's scan of
 Drive (A10) records today, so emails, the updates feed and "Atualizado" work as
 before, with no scan. The server never pulls a whole file just to check it: the
-upload's SHA-256 is computed when the thumbnail job reads the file anyway (Fabio,
+upload's SHA-256 is computed when its thumbnail is made, which reads the file anyway
+(none for a file without one; Fabio,
 14 Dec 2026).
 
 **Downloads and previews.** The bucket is never public. After its usual access
@@ -2065,7 +2066,7 @@ waits until there are none.
 | Version grouping changes (names that looked like one document) | The page's own rules; dry-run report reviewed per office before the switch |
 | PDF thumbnails missing or slow | File-type icon until the thumbnail exists; a backfill for migrated files |
 | A signed link shared outside | Download links expire in minutes, after the app's access check; an upload session writes only its own object, which no page shows until the app marks its version ready |
-| Files deleted from the bucket by a bug or a mistake, once it is the only copy | Delete protection (Fabio, 14 Dec 2026), set up with the bucket before the first switch: the app's identity may create and read objects but not delete them, and Cloud Storage needs delete permission to overwrite, so every key is written once (a copy that fails its check is written again under a new version id; a thumbnail job that runs again skips the sizes already written, and a thumbnail is never remade under its key). Soft delete keeps anything deleted, by an operator say, restorable for 30 days |
+| Files deleted from the bucket by a bug or a mistake, once it is the only copy | Delete protection (Fabio, 14 Dec 2026), set up with the bucket before the first switch: the app's identity may create and read objects but not delete them, and Cloud Storage needs delete permission to overwrite, so every key is written once (a copy that fails its check is written again under a new version id; making thumbnails again skips the sizes already written, and a thumbnail is never remade under its key). Soft delete keeps anything deleted, by an operator say, restorable for 30 days |
 
 **Rollback:** setting the office's `file_store` back to `drive` returns it to
 reading its Drive folder as it was at the switch, plus what the backup copied:

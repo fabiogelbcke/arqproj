@@ -3,7 +3,7 @@
 `uv run python -m backend.commands.make_thumbnails <tenant>`, after its files are
 copied and before its switch, so no visitor waits for them. The pages make any
 that are missing, so this is safe to stop, and to run again: it makes only those.
-Changes nothing in the database.
+In the database it only notes an uploaded file's SHA-256, if it has none.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import asyncio
 import sys
 
 import httpx2
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from backend.db.isolation import scope_to_tenant
@@ -54,11 +54,20 @@ async def make(sessionmaker, bucket, slug: str) -> bool:
     thumbnails, there, without, failed = Thumbnails(), 0, 0, 0
     for source in found:
         try:
-            done, _sha256 = await thumbnails.ensure(bucket, source)
+            done, sha256 = await thumbnails.ensure(bucket, source)
         except StorageError as error:
             failed += 1
             print(f"  {source.version_id}: {error.problem} {error.detail}")
             continue
+        if sha256 is not None:  # as the page notes it (an upload's; a copied file has its own)
+            async with sessionmaker() as db:
+                scope_to_tenant(db.sync_session, source.tenant_id)
+                await db.execute(
+                    update(FileVersion)
+                    .where(FileVersion.id == source.version_id, FileVersion.sha256.is_(None))
+                    .values(sha256=sha256)
+                )
+                await db.commit()
         there, without = there + done, without + (not done)
     print(f"{slug}: {there} with thumbnails, {without} keep the icon, {failed} failed")
     return not failed
