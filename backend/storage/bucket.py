@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Protocol
 
@@ -16,7 +17,7 @@ import anyio
 
 from backend.security import keys
 from backend.storage.base import StorageError, StorageProblem
-from backend.storage.objects import DOWNLOAD_WINDOW_SECONDS, ObjectStore
+from backend.storage.objects import DOWNLOAD_WINDOW_SECONDS, AlreadyWritten, ObjectStore
 
 LOCAL_PURPOSE = "local-object"
 LOCAL_UPLOAD_PURPOSE = "local-object-upload"
@@ -30,6 +31,10 @@ class Bucket(Protocol):
     async def start_upload(self, key: str, size: int, content_type: str, origin: str) -> str: ...
 
     async def size_of(self, key: str) -> int | None: ...
+
+    def chunks(self, key: str) -> AsyncIterator[bytes]: ...
+
+    async def put(self, key: str, chunks: AsyncIterator[bytes], content_type: str) -> object: ...
 
 
 class LocalObjects:
@@ -86,6 +91,18 @@ class LocalObjects:
     async def size_of(self, key: str) -> int | None:
         path = self.path(key)
         return path.stat().st_size if path.is_file() else None
+
+    async def chunks(self, key: str) -> AsyncIterator[bytes]:
+        path = self.path(key)
+        if not path.is_file():
+            raise StorageError(StorageProblem.NOT_FOUND)
+        yield path.read_bytes()
+
+    async def put(self, key: str, chunks: AsyncIterator[bytes], content_type: str) -> None:
+        try:
+            self.write(key, b"".join([chunk async for chunk in chunks]), content_type)
+        except FileExistsError:
+            raise AlreadyWritten(key) from None
 
     def _read(self, purpose: str, token: str) -> dict | None:
         try:

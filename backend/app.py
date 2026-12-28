@@ -21,6 +21,7 @@ from starlette.exceptions import HTTPException
 
 from backend.db import runtime_role
 from backend.db.engine import create_engine, create_sessionmaker
+from backend.files.thumbnails import Thumbnails
 from backend.settings import Settings
 from backend.storage.google import GoogleDriveStorage, ServerIdentity
 from backend.tenancy.middleware import TenantMiddleware
@@ -267,6 +268,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url="/api/openapi.json" if docs else None,
     )
     app.state.settings = settings
+    app.state.thumbnails = Thumbnails()
     app.include_router(health.router)
     app.include_router(home.router)
     app.include_router(legal.router)
