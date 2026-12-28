@@ -1966,6 +1966,19 @@ the same result however often it runs. Per office:
 6. **Report** files found, copied, skipped (already there) and failed, and the
    bytes, per project. `--dry-run` walks and reports without writing.
 
+The office goes on working in Drive between runs, so each run leaves the tables
+saying what Drive says then (review of 28 Dec 2026): files renamed, renumbered,
+split or joined since are settled, not left for a person; a file, or a version,
+no longer in its place is archived and hidden, never deleted; and a version keeps
+its earlier copy until its new content is safely in. A version's `created_at` is
+Drive's modified date, which pages show and "Atualizado" goes by. When part of
+Drive can't be read, what was copied from there stays as it was and the report
+says to run again: the office isn't switched on such a run. A cover, logo or
+portfolio file that also sits in a stage's folder stays the stage's and is
+reported: move it back in Drive, or choose it again, before the switch. The
+command refuses to copy for an office already switched, as its staff then change
+the tables themselves.
+
 It is read-only on Drive (never renames, moves or deletes a Drive file);
 idempotent, so it can be stopped, resumed and run again just before the switch;
 throttled and retried within Drive's limits, one office at a time; and runs on

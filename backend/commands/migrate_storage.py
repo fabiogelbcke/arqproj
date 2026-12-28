@@ -46,12 +46,12 @@ from backend.office.models import OfficeProfile
 from backend.portfolio.models import Portfolio, PortfolioPhoto, PortfolioVideo
 from backend.projects.models import Project, ProjectStage
 from backend.settings import Settings
-from backend.storage.base import StorageError, StorageItem
+from backend.storage.base import StorageError, StorageItem, StorageProblem
 from backend.storage.connections import storage_for
 from backend.storage.google import GoogleDriveStorage, ServerIdentity
 from backend.storage.models import StorageConnection
 from backend.storage.objects import ObjectStore
-from backend.tenancy.models import Tenant
+from backend.tenancy.models import FileStore, Tenant
 from backend.web.covers import COVER_FOLDER
 from backend.web.page_files import INLINE_IMAGES, stage_groups
 from backend.web.page_uploads import ARCHIVE_FOLDER
@@ -71,6 +71,9 @@ class SkipReason(StrEnum):
     # the page doesn't show it either (page_files' check), nor is it copied.
     OUTSIDE_PROJECT = "outside_project"
     UNREADABLE = "unreadable"  # Drive refused or failed to list it
+    # A cover, logo or portfolio file that also sits in a stage's folder: the
+    # tables give a Drive file one place, and the stage keeps it.
+    ELSEWHERE = "elsewhere"
 
 
 @dataclass
@@ -139,9 +142,16 @@ class Plan:
     # Where each project's files are, for the report: project id → name.
     projects: dict[uuid.UUID, str] = field(default_factory=dict)
     missing: list[str] = field(default_factory=list)  # a reference with no file found
-    # The stages read whole: their sections are settled by the copy (one not read
-    # is left as it was).
+    # The stages read whole, subfolders included, and those that show nothing as
+    # their folder is no longer in the project's: what an earlier run copied there
+    # and Drive no longer has is put away. One not read whole is left as it was.
     stages: list[uuid.UUID] = field(default_factory=list)
+    # The same for covers (by project), logos and portfolio media.
+    flat: set[tuple[FilePurpose, uuid.UUID | None]] = field(default_factory=set)
+
+    @property
+    def unread(self) -> bool:
+        return any(s.reason is SkipReason.UNREADABLE for s in self.skipped)
 
 
 # -- what the database knows about the tenant --------------------------------------
@@ -237,7 +247,23 @@ async def plan_tenant(storage, tenant: TenantSource) -> Plan:
         tenant.portfolio_folder_id,
         tenant.portfolio_ids,
     )
+    _one_place_each(plan)
     return plan
+
+
+def _one_place_each(plan: Plan) -> None:
+    """A Drive file is planned once: a cover dragged into a stage's folder is the
+    stage's, as the page shows it there, and is reported as a cover left out."""
+    seen: set[str] = set()
+    kept: dict[int, PlannedFile] = {}
+    for file in sorted(plan.files, key=lambda f: f.purpose is not FilePurpose.PROJECT):
+        ids = {v.item.identity for v in file.versions}
+        if ids & seen:
+            plan.skipped.append(Skipped(file.where, file.shown, SkipReason.ELSEWHERE))
+        else:
+            seen |= ids
+            kept[id(file)] = file
+    plan.files = [f for f in plan.files if id(f) in kept]
 
 
 async def _list(storage, plan: Plan, folder: str, where: str) -> list[StorageItem] | None:
@@ -271,6 +297,8 @@ async def _plan_project(storage, plan: Plan, project: ProjectSource) -> None:
             plan.skipped.append(Skipped(project.name, item.name, reason))
     for stage in project.stages:
         if not stage.folder_id:
+            if children is not None:
+                plan.stages.append(stage.stage_id)  # shows nothing
             continue
         if children is None:
             plan.skipped.append(Skipped(project.name, stage.title, SkipReason.UNREADABLE))
@@ -278,6 +306,7 @@ async def _plan_project(storage, plan: Plan, project: ProjectSource) -> None:
             await _plan_stage(storage, plan, project, stage)
         else:
             plan.skipped.append(Skipped(project.name, stage.title, SkipReason.OUTSIDE_PROJECT))
+            plan.stages.append(stage.stage_id)  # shows nothing
     await _plan_flat(
         storage,
         plan,
@@ -316,61 +345,67 @@ async def _plan_stage(storage, plan: Plan, project: ProjectSource, stage: StageS
         return section
 
     # What the page shows: its own listing, so the move keeps exactly that visible.
+    whole = True
     by_folder = {item.id: item for item in items if item.is_folder}
     for group, folder, files in groups:
         section = None if group is None else new_section(by_folder[folder], group, False)
         _plan_documents(plan, files, where, section=section, **place)
         if section is not None:
-            await _plan_hidden_in(storage, plan, folder, where, section, place)
+            whole &= await _plan_hidden_in(storage, plan, folder, where, section, place)
     # What it shows nobody, kept archived and hidden; what can't be copied, reported.
     _plan_underscored(plan, items, where, None, place)
     _report_unshowable(plan, items, where)
     for folder in (i for i in items if i.is_folder and i.name.startswith("_")):
         if folder.name == ARCHIVE_FOLDER:
-            await _plan_archive(storage, plan, folder, where, None, place, new_section)
+            whole &= await _plan_archive(storage, plan, folder, where, None, place, new_section)
         else:  # a section hidden before 21 Nov 2026, renamed "_Plantas"
             section = new_section(folder, folder.name[1:] or folder.name, True)
-            await _plan_section(storage, plan, folder, where, section, place)
+            whole &= await _plan_section(storage, plan, folder, where, section, place)
     _settle_sections(sections)
     plan.sections.extend(sections)
-    plan.stages.append(stage.stage_id)
+    if whole:
+        plan.stages.append(stage.stage_id)
 
 
-async def _plan_section(storage, plan, folder, where, section, place) -> None:
-    """A hidden section: its files as they were, inside it."""
+async def _plan_section(storage, plan, folder, where, section, place) -> bool:
+    """A hidden section: its files as they were, inside it. As the two below,
+    says whether all of it could be read."""
     items = await _list(storage, plan, folder.id, f"{where} / {folder.name}")
     if items is None:
-        return
+        return False
     shown = [i for i in items if not i.is_folder and not i.name.startswith("_")]
     _plan_documents(plan, shown, where, section=section, **place)
     _plan_underscored(plan, items, where, section, place)
-    await _plan_hidden_in(storage, plan, folder.id, where, section, place, items)
+    return await _plan_hidden_in(storage, plan, folder.id, where, section, place, items)
 
 
-async def _plan_hidden_in(storage, plan, folder_id, where, section, place, items=None) -> None:
+async def _plan_hidden_in(storage, plan, folder_id, where, section, place, items=None) -> bool:
     """Inside a section: its `_arquivados`, its `_` files, and any deeper folder,
     flagged rather than flattened."""
     inner = f"{where} / {section.name}"
     if items is None:
         items = await _list(storage, plan, folder_id, inner)
         if items is None:
-            return
+            return False
         _plan_underscored(plan, items, where, section, place)
         _report_unshowable(plan, items, inner)
+    whole = True
     for folder in (i for i in items if i.is_folder):
         if folder.name == ARCHIVE_FOLDER:
-            await _plan_archive(storage, plan, folder, where, section, place, None)
+            whole &= await _plan_archive(storage, plan, folder, where, section, place, None)
         else:
             plan.skipped.append(Skipped(inner, folder.name, SkipReason.DEEPER_FOLDER))
+    return whole
 
 
-async def _plan_archive(storage, plan, folder, where, section, place, new_section) -> None:
+async def _plan_archive(storage, plan, folder, where, section, place, new_section) -> bool:
     """An `_arquivados`: its files archived; in a stage's, its folders are the
     sections hidden with "Ocultar seção"."""
     inner = f"{where} / {ARCHIVE_FOLDER}"
     items = await _list(storage, plan, folder.id, inner)
     if items is None:
-        return
+        return False
+    whole = True
     files = [dataclasses.replace(i, name=i.name.removeprefix("_")) for i in items]
     _plan_documents(plan, files, where, section=section, archived=True, **place)
     for sub in (i for i in items if i.is_folder):
@@ -378,7 +413,8 @@ async def _plan_archive(storage, plan, folder, where, section, place, new_sectio
             plan.skipped.append(Skipped(inner, sub.name, SkipReason.DEEPER_FOLDER))
         else:
             hidden = new_section(sub, sub.name, True)
-            await _plan_section(storage, plan, sub, where, hidden, place)
+            whole &= await _plan_section(storage, plan, sub, where, hidden, place)
+    return whole
 
 
 def _plan_underscored(plan, items, where, section, place) -> None:
@@ -473,6 +509,7 @@ async def _plan_flat(
     the others in their folder are archived. One in use but not in the folder (or
     with no folder kept) is fetched by its id; one not found is reported."""
     items = await _list(storage, plan, folder_id, where) if folder_id else []
+    whole = items is not None
     found: set[str] = set()
     for item in items or []:
         if item.is_folder:
@@ -484,10 +521,16 @@ async def _plan_flat(
     for item_id in sorted(current - found):
         try:
             item = await storage.get(item_id)
-        except StorageError:
-            plan.missing.append(f"{where}: {item_id}")
+        except StorageError as error:
+            if error.problem is StorageProblem.NOT_FOUND:
+                plan.missing.append(f"{where}: {item_id}")
+            else:  # it may well be there: nothing is concluded from this
+                plan.skipped.append(Skipped(where, item_id, SkipReason.UNREADABLE))
+                whole = False
             continue
         _plan_single(plan, purpose, where, item, project_id, archived=False)
+    if whole:
+        plan.flat.add((purpose, project_id))
 
 
 def _plan_single(plan, purpose, where, item, project_id, archived) -> None:
@@ -677,6 +720,15 @@ async def read_tenant(sessionmaker, slug: str, settings: Settings, google):
     return tenant_id, storage, tenant
 
 
+async def refuse_if_switched(sessionmaker, slug: str) -> None:
+    """The copy makes the tables say what Drive says. Once the tenant's pages read
+    the tables, that would undo what its staff changed since."""
+    async with sessionmaker() as db:
+        store = await db.scalar(select(Tenant.file_store).where(Tenant.slug == slug))
+    if store is not None and store != FileStore.DRIVE:
+        raise SystemExit(f"tenant {slug!r} no longer keeps its files in Drive: nothing to copy")
+
+
 async def run(slug: str, settings: Settings, copy: bool = False) -> str:
     """The dry run's report; with `copy`, then the copy into the bucket and its
     report. The bucket is written as the person running this (their application
@@ -690,6 +742,8 @@ async def run(slug: str, settings: Settings, copy: bool = False) -> str:
             store = await ObjectStore.for_bucket(http, settings.files_bucket) if copy else None
             google = GoogleDriveStorage(ServerIdentity(), http)
             sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
+            if copy:
+                await refuse_if_switched(sessionmaker, slug)
             tenant_id, storage, tenant = await read_tenant(sessionmaker, slug, settings, google)
             plan = await plan_tenant(storage, tenant)
             settle_names(plan)

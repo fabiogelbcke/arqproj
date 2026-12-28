@@ -4,6 +4,7 @@ the bucket, checked, as the owner login, and the same however often it runs."""
 import dataclasses
 import hashlib
 import uuid
+from datetime import UTC, datetime
 
 import httpx2
 import pytest
@@ -12,9 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.commands.migrate_storage import (
     ProjectSource,
+    SkipReason,
     StageSource,
     TenantSource,
     plan_tenant,
+    refuse_if_switched,
     settle_names,
 )
 from backend.commands.storage_copy import copy_tenant
@@ -23,6 +26,7 @@ from backend.projects.models import ProjectStage
 from backend.storage.base import StorageError, StorageItem, StorageProblem
 from backend.storage.memory import MemoryStorage
 from backend.storage.objects import ObjectStore, version_key
+from backend.tenancy.models import FileStore, Tenant
 from backend.tests.test_object_store import BUCKET, FakeBucket, no_wait, token
 from backend.tests.test_project_models import add_project
 from backend.tests.test_tenancy_models import add_tenant
@@ -93,6 +97,34 @@ async def copy(db_session, store, d, jardim):
     settle_names(plan)
     connection = await db_session.connection()
     return await copy_tenant(plan, d, store, lambda: _AsOwner(connection), tenant.id)
+
+
+def refuse(d: MemoryStorage, *folders: str) -> None:
+    """Drive fails to list these folders, though they are there."""
+    listing = d.list_folder
+
+    async def list_folder(folder_id):
+        if folder_id in folders:
+            raise StorageError(StorageProblem.UNAVAILABLE)
+        return await listing(folder_id)
+
+    d.list_folder = list_folder
+
+
+def rename(d: MemoryStorage, item_id: str, name: str) -> None:
+    d._items[item_id] = dataclasses.replace(d._items[item_id], name=name)
+
+
+async def shown(db, tenant) -> dict[str, list[str]]:
+    """What the tables show: each file not archived, with its versions' Drive ids."""
+    found = {}
+    for file in await rows(db, File, tenant):
+        if file.archived_at is None and file.hidden_at is None:
+            versions = [v for v in await rows(db, FileVersion, tenant) if v.file_id == file.id]
+            name = f"{file.name}.{file.extension}"
+            assert name not in found
+            found[name] = [v.drive_id for v in sorted(versions, key=lambda v: v.number)]
+    return found
 
 
 async def rows(db, model, tenant):
@@ -263,7 +295,7 @@ async def test_a_stage_drive_fails_to_list_keeps_its_sections(db_session, store,
     tenant, _stage, _source = jardim
     d = drive()
     await copy(db_session, store, d, jardim)
-    del d._items["s1"]  # Drive refuses the stage's folder this time
+    refuse(d, "s1")
     await copy(db_session, store, d, jardim)
     (section,) = await rows(db_session, FileSection, tenant)
     assert section.hidden_at is None
@@ -349,21 +381,6 @@ async def test_a_pair_made_anew_in_drive_replaces_the_old_one(db_session, store,
     assert (pair.before_file_id, pair.after_file_id) == (new.file_id, after.file_id)
 
 
-async def test_versions_now_two_documents_in_drive_are_reported_not_merged(
-    db_session, store, jardim
-):
-    """ "Planta v2.pdf" renamed "Corte.pdf": both documents would claim the file
-    copied as one; neither overwrites the other's row, and a person decides."""
-    tenant, _stage, _source = jardim
-    d = drive()
-    await copy(db_session, store, d, jardim)
-    d._items["pl2"] = dataclasses.replace(d._items["pl2"], name="Corte.pdf")
-    done = await copy(db_session, store, d, jardim)
-    assert len([line for line in done.failed if "agrupadas" in line]) == 2
-    names = sorted(f.name for f in await rows(db_session, File, tenant))
-    assert "Corte" not in names and names.count("Planta") == 1  # untouched
-
-
 async def test_a_pair_moved_to_another_stage_moves_whole(db_session, store, jardim):
     tenant, stage, source = jardim
     second = ProjectStage(
@@ -420,13 +437,253 @@ async def test_content_of_the_same_size_is_compared_by_md5(db_session, store, ja
     assert (done.changed, done.already) == (1, 4)
 
 
-async def test_a_version_renumbered_in_drive_is_reported(db_session, store, jardim):
-    """ "Planta v2.pdf" renamed "Planta v3.pdf": the row keeps its number and the
-    document is listed for a person, rather than reported as copied."""
+# -- the office goes on working in Drive between runs ---------------------------------
+
+
+async def test_the_date_is_drives_not_the_copys(db_session, store, jardim):
+    d = drive()
+    old = datetime(2025, 3, 1, tzinfo=UTC)
+    d._items["pl1"] = dataclasses.replace(d._items["pl1"], modified_at=old)
+    await copy(db_session, store, d, jardim)
+    version = await db_session.scalar(select(FileVersion).where(FileVersion.drive_id == "pl1"))
+    assert version.created_at == old
+    new = datetime(2025, 4, 1, tzinfo=UTC)  # its content replaced: a new row, Drive's new date
+    d._content["pl1"] = b"planta 1, revista"
+    d._items["pl1"] = dataclasses.replace(d._items["pl1"], size=17, modified_at=new)
+    await copy(db_session, store, d, jardim)
+    version = await db_session.scalar(select(FileVersion).where(FileVersion.drive_id == "pl1"))
+    assert version.created_at == new
+
+
+async def test_versions_now_two_documents_become_two_files(db_session, store, jardim):
+    tenant, _stage, _source = jardim
     d = drive()
     await copy(db_session, store, d, jardim)
-    d._items["pl2"] = dataclasses.replace(d._items["pl2"], name="Planta v3.pdf")
+    before = await db_session.scalar(select(FileVersion).where(FileVersion.drive_id == "pl1"))
+    rename(d, "pl2", "Corte.pdf")
     done = await copy(db_session, store, d, jardim)
-    assert any("renumerada" in line and "Planta.pdf" in line for line in done.failed)
+    assert (done.failed, done.copied) == ([], 0)  # the bytes are already there
+    now = await shown(db_session, tenant)
+    assert (now["Planta.pdf"], now["Corte.pdf"]) == (["pl1"], ["pl2"])
+    after = await db_session.scalar(select(FileVersion).where(FileVersion.drive_id == "pl1"))
+    assert after.file_id == before.file_id  # the one still called so keeps the row
+
+
+async def test_two_files_now_one_document_become_its_versions(db_session, store, jardim):
+    tenant, _stage, _source = jardim
+    d = drive()
+    d.add_file("corte", "Corte.pdf", "s1", b"corte", PDF)
+    await copy(db_session, store, d, jardim)
+    rename(d, "corte", "Planta v3.pdf")
+    done = await copy(db_session, store, d, jardim)
+    assert done.failed == []
+    now = await shown(db_session, tenant)
+    assert now["Planta.pdf"] == ["pl1", "pl2", "corte"] and "Corte.pdf" not in now
+
+
+async def test_a_version_renumbered_in_drive_takes_the_new_number(db_session, store, jardim):
+    d = drive()
+    await copy(db_session, store, d, jardim)
+    rename(d, "pl2", "Planta v3.pdf")
+    done = await copy(db_session, store, d, jardim)
     version = await db_session.scalar(select(FileVersion).where(FileVersion.drive_id == "pl2"))
-    assert version.number == 2
+    assert (done.failed, version.number) == ([], 3)
+
+
+async def test_versions_that_swap_numbers(db_session, store, jardim):
+    tenant, _stage, _source = jardim
+    d = drive()
+    await copy(db_session, store, d, jardim)
+    rename(d, "pl1", "Planta v2.pdf")
+    rename(d, "pl2", "Planta.pdf")
+    done = await copy(db_session, store, d, jardim)
+    assert done.failed == []
+    assert (await shown(db_session, tenant))["Planta.pdf"] == ["pl2", "pl1"]
+
+
+async def test_a_version_deleted_and_uploaded_again_replaces_it(db_session, store, jardim):
+    tenant, _stage, _source = jardim
+    d = drive()
+    await copy(db_session, store, d, jardim)
+    del d._items["pl2"]
+    d.add_file("pl2b", "Planta v2.pdf", "s1", b"planta 2, certa", PDF)
+    done = await copy(db_session, store, d, jardim)
+    assert (done.failed, done.copied) == ([], 1)
+    assert (await shown(db_session, tenant))["Planta.pdf"] == ["pl1", "pl2b"]
+    old = await db_session.scalar(select(FileVersion).where(FileVersion.drive_id == "pl2"))
+    assert (await db_session.get(File, old.file_id)).archived_at is not None  # kept, aside
+    done = await copy(db_session, store, d, jardim)  # settled
+    assert (done.failed, done.attention, done.already) == ([], [], 5)
+
+
+async def test_a_version_deleted_in_drive_is_no_longer_current(db_session, store, jardim):
+    tenant, _stage, _source = jardim
+    d = drive()
+    await copy(db_session, store, d, jardim)
+    del d._items["pl2"]
+    await copy(db_session, store, d, jardim)
+    assert (await shown(db_session, tenant))["Planta.pdf"] == ["pl1"]
+
+
+async def test_files_that_swap_names(db_session, store, jardim):
+    tenant, _stage, _source = jardim
+    d = drive()
+    d.add_file("a", "A.pdf", "s1", b"a", PDF)
+    d.add_file("b", "B.pdf", "s1", b"b", PDF)
+    await copy(db_session, store, d, jardim)
+    rename(d, "a", "B.pdf")
+    rename(d, "b", "A.pdf")
+    done = await copy(db_session, store, d, jardim)
+    assert done.failed == []
+    now = await shown(db_session, tenant)
+    assert (now["A.pdf"], now["B.pdf"]) == (["b"], ["a"])
+
+
+async def test_a_name_reused_after_hiding_needs_one_run(db_session, store, jardim):
+    tenant, _stage, _source = jardim
+    d = drive()
+    await copy(db_session, store, d, jardim)
+    d.add_folder("arq", "_arquivados", "s1")
+    d._parents["pl1"] = d._parents["pl2"] = "arq"
+    d.add_file("nova", "Planta.pdf", "s1", b"nova", PDF)
+    done = await copy(db_session, store, d, jardim)
+    assert done.failed == []
+    assert (await shown(db_session, tenant))["Planta.pdf"] == ["nova"]
+
+
+async def test_a_file_hidden_beside_an_old_one_of_its_name_is_hidden(db_session, store, jardim):
+    """In `_arquivados` its v1 clashes with the old file's, so its versions become
+    documents apart: whatever they are called now, clients see none of them."""
+    tenant, _stage, _source = jardim
+    d = drive()
+    d.add_folder("arq", "_arquivados", "s1")
+    d.add_file("velha", "Planta.pdf", "arq", b"velha", PDF)
+    await copy(db_session, store, d, jardim)
+    d._parents["pl1"] = d._parents["pl2"] = "arq"
+    done = await copy(db_session, store, d, jardim)
+    assert done.failed == []
+    seen = [i for ids in (await shown(db_session, tenant)).values() for i in ids]
+    assert not {"pl1", "pl2", "velha"} & set(seen)
+
+
+@pytest.mark.parametrize("how", ["trashed", "moved"])
+async def test_a_stage_whose_folder_left_the_project_shows_nothing(db_session, store, jardim, how):
+    tenant, _stage, _source = jardim
+    d = drive()
+    await copy(db_session, store, d, jardim)
+    if how == "trashed":
+        del d._items["s1"]
+    else:
+        d._parents["s1"] = None
+    await copy(db_session, store, d, jardim)
+    assert await shown(db_session, tenant) == {}
+    assert all(s.hidden_at for s in await rows(db_session, FileSection, tenant))
+    assert len(await rows(db_session, FileVersion, tenant)) == 5  # kept
+
+
+async def test_a_subfolder_drive_fails_to_list_archives_nothing(db_session, store, jardim):
+    tenant, _stage, _source = jardim
+    d = drive()
+    d.add_folder("arq", "_arquivados", "s1")
+    d._parents["renders"] = "arq"  # "Ocultar seção"
+    await copy(db_session, store, d, jardim)
+    refuse(d, "arq")
+    done = await copy(db_session, store, d, jardim)
+    assert done.unread and done.archived == []
+    assert any("Rode de novo" in line for line in done.lines())
+    sala = next(f for f in await rows(db_session, File, tenant) if f.name == "Sala")
+    assert sala.archived_at is None
+
+
+async def test_a_pair_survives_a_run_that_couldnt_write_one_side(db_session, store, jardim):
+    tenant, _stage, source = jardim
+    d = drive()
+    await copy(db_session, store, d, jardim)
+    plan = await plan_tenant(d, source)
+    settle_names(plan)
+    next(f for f in plan.files if f.name == "Cozinha (antes)").extension = "não cabe"
+    connection = await db_session.connection()
+    done = await copy_tenant(plan, d, store, lambda: _AsOwner(connection), tenant.id)
+    assert any("não coube" in line for line in done.failed)
+    assert len(await rows(db_session, FileComparison, tenant)) == 1
+
+
+async def test_a_failed_new_copy_keeps_the_one_before(db_session, store, jardim):
+    d = drive()
+    await copy(db_session, store, d, jardim)
+    first = await db_session.scalar(select(FileVersion).where(FileVersion.drive_id == "sala"))
+    d._items["sala"] = dataclasses.replace(d._items["sala"], size=9)
+    content = d._content.pop("sala")  # Drive won't give it
+    done = await copy(db_session, store, d, jardim)
+    assert any("Sala.jpg" in line for line in done.failed)
+    now = await db_session.scalar(select(FileVersion).where(FileVersion.drive_id == "sala"))
+    assert (now.id, now.ready_at is not None) == (first.id, True)
+    assert await stored_bytes(store, now.object_key) == content
+
+
+def with_cover(d, source, cover="capa"):
+    if "capa-f" not in d._items:
+        d.add_folder("capa-f", "_capa", "p")
+    d.add_file(cover, f"{cover}.jpg", "capa-f", cover.encode(), JPEG)
+    source.projects[0].cover_folder_id = "capa-f"
+    source.projects[0].cover_file_id = cover
+
+
+async def covers(db, tenant) -> dict[str, bool]:
+    files = {f.id: f for f in await rows(db, File, tenant) if f.purpose == "cover"}
+    return {
+        v.drive_id: files[v.file_id].archived_at is None
+        for v in await rows(db, FileVersion, tenant)
+        if v.file_id in files
+    }
+
+
+async def test_a_replaced_cover_is_archived(db_session, store, jardim):
+    tenant, _stage, source = jardim
+    d = drive()
+    with_cover(d, source)
+    await copy(db_session, store, d, jardim)
+    del d._items["capa"]  # the app puts the old one in Drive's trash
+    with_cover(d, source, "capa-nova")
+    done = await copy(db_session, store, d, jardim)
+    assert await covers(db_session, tenant) == {"capa": False, "capa-nova": True}
+    assert done.archived == ["capa.jpg"]
+
+
+async def test_a_cover_drive_fails_to_give_stays(db_session, store, jardim):
+    tenant, _stage, source = jardim
+    d = drive()
+    with_cover(d, source)
+    await copy(db_session, store, d, jardim)
+    refuse(d, "capa-f")
+
+    async def unavailable(_item_id):
+        raise StorageError(StorageProblem.UNAVAILABLE)
+
+    d.get = unavailable
+    done = await copy(db_session, store, d, jardim)
+    assert done.unread and await covers(db_session, tenant) == {"capa": True}
+
+
+async def test_a_cover_in_a_stages_folder_stays_in_the_stage(db_session, store, jardim):
+    tenant, _stage, source = jardim
+    d = drive()
+    with_cover(d, source)
+    d._parents["capa"] = "s1"
+    plan = await plan_tenant(d, source)
+    assert [(s.name, s.reason) for s in plan.skipped] == [("capa.jpg", SkipReason.ELSEWHERE)]
+    for _run in range(2):
+        done = await copy(db_session, store, d, jardim)
+        assert done.failed == []
+        assert (await shown(db_session, tenant))["capa.jpg"] == ["capa"]
+
+
+async def test_no_copy_once_the_tenant_is_switched(db_session, jardim):
+    tenant, _stage, _source = jardim
+    connection = await db_session.connection()
+    await refuse_if_switched(lambda: _AsOwner(connection), "alinea")
+    await db_session.execute(
+        update(Tenant).where(Tenant.id == tenant.id).values(file_store=FileStore.BUCKET)
+    )
+    with pytest.raises(SystemExit):
+        await refuse_if_switched(lambda: _AsOwner(connection), "alinea")
