@@ -1790,13 +1790,15 @@ the bucket, 14 Dec 2026), and the pages' Content-Security-Policy must allow
 through the app's resize path and the CDN cache.
 
 **Thumbnails.** Drive makes previews today, PDFs included; Cloud Storage makes none. The app
-makes them after upload, at the sizes the pages ask Drive for today (480, 960 and
+makes them the first time a page asks for one, at the sizes the pages ask Drive for today (480, 960 and
 2000 px on the long side, WebP), which also serve covers and portfolio photos in
 place of Drive's thumbnails (`serve_stored_image`): images with Pillow, PDFs from their first page with
 `pypdfium2` (PyMuPDF's AGPL licence would reach the app's source). A frame of each
 video comes soon after phase 1, a to-do (it needs a video tool in the app's
-image). Until one exists the page shows the file-type icon; a backfill job makes
-them for migrated files.
+image). A file without one shows the file-type icon; `make thumbnails` makes a
+migrated office's before its switch. The server has 512 MB, so one file is drawn
+at a time, in a process of its own that is stopped after 25 seconds and holds none
+of the app's settings, and only originals up to 64 MB (28 Dec 2026).
 
 **What the Drive-only rules become.** "Only files the app created" (`drive.file`)
 no longer applies, so staff rename, hide, move and archive every file (A25, A31,
@@ -1941,7 +1943,8 @@ Built in parts (28 Dec 2026), each behind `file_store`:
    pass finishes, 5 minutes on, what arrived unreported. The "file published"
    event names the version by its id in `project_events.item_id`, so
    `version_id` can wait for the change that moves the other references.
-3. Thumbnails.
+3. **Thumbnails**, made when first asked for, and `make thumbnails` for an office
+   already copied. Covers and the portfolio use them when they move to the bucket.
 4. Renaming, moving, hiding, and archiving with restore.
 
 There is no double write. With two active offices, both working closely with the

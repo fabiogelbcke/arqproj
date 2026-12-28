@@ -11,9 +11,10 @@ import sys
 from pathlib import Path
 
 FORMATS = ("JPEG", "PNG", "WEBP", "GIF")  # what the page shows as an image
-# Pixels an image may have once open: about 160 MB. A JPEG opens already reduced,
-# so a camera's largest photos still fit.
-MAX_PIXELS = 40_000_000
+# Pixels an image may have once open: about 200 MB while it is made smaller, which
+# takes twice the memory with transparency, so half the pixels. A JPEG opens
+# already reduced, so a camera's largest photos still fit.
+MAX_PIXELS = 30_000_000
 MAX_MEMORY = 320 * 1024 * 1024  # of the server's 512 MB; where the system can hold us to it
 
 
@@ -39,11 +40,12 @@ def _image(source: Path, longest: int):
 
     image = Image.open(source, formats=FORMATS)
     image.draft("RGB", (longest, longest))  # a JPEG's own quick reduction; else nothing
-    if image.width * image.height > MAX_PIXELS:
+    transparent = image.mode in ("RGBA", "LA", "PA") or "transparency" in image.info
+    if image.width * image.height > MAX_PIXELS // (2 if transparent else 1):
         raise ValueError("too many pixels")
-    image = ImageOps.exif_transpose(image)  # upright, as the camera was held
+    ImageOps.exif_transpose(image, in_place=True)  # upright, as the camera was held
     if image.mode not in ("RGB", "RGBA"):
-        image = image.convert("RGBA" if "transparency" in image.info else "RGB")
+        image = image.convert("RGBA" if transparent else "RGB")
     return image
 
 
