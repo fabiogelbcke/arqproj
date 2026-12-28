@@ -33,6 +33,10 @@ spec:
               value: "BUILD_ID_PLACEHOLDER"
             - name: GOOGLE_CLOUD_PROJECT
               value: arq-proj
+            # Unio's own file storage (A50): read only for tenants whose `file_store`
+            # is `bucket`.
+            - name: FILES_BUCKET
+              value: arq-proj-portal-staging-files
             # The restricted login (tenant isolation applies), through the proxy
             # below; no password: the proxy logs in as this service's identity.
             - name: DATABASE_URL

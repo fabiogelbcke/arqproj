@@ -33,7 +33,9 @@ CONTENT_SECURITY_POLICY = "; ".join(
         # a library update changes that rule, `make e2e` fails on the violation.
         "style-src 'self' 'sha256-38RhXrc7EdReTKsOm23ZPOCUgniTUUcjky8QOOrQx6o='",
         # blob: previews a photo chosen on this device before it is uploaded.
-        "img-src 'self' data: blob:",
+        # storage.googleapis.com: an image opened from Unio's bucket (A50); the
+        # policy is checked again after the app's redirect to its signed link.
+        "img-src 'self' data: blob: https://storage.googleapis.com",
         "font-src 'self'",
         # blob: a video chosen for the portfolio, opened to take its poster frame.
         "media-src 'self' blob:",

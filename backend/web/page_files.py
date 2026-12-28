@@ -43,7 +43,13 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse, Response, StreamingResponse
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -53,17 +59,21 @@ from backend.comments.threads import office_said, still_said, threads
 from backend.db.engine import get_tenant_session
 from backend.documents import comparisons, versions
 from backend.documents.versions import shown_name
+from backend.files import listing
+from backend.files.models import FileVersion
 from backend.identity.models import Role
 from backend.notifications.models import EventKind, ProjectEvent
 from backend.projects.enums import ProjectStatus
 from backend.projects.models import Project, ProjectStage
 from backend.security import keys
 from backend.storage.base import StorageError, StorageItem, StorageProblem
+from backend.storage.bucket import files_bucket, local_objects
 from backend.storage.connections import storage_for
 from backend.storage.models import StorageConnection
-from backend.tenancy.models import Locale
+from backend.tenancy.models import FileStore, Locale, Tenant
 from backend.tenancy.resolve import CurrentTenant, current_tenant
-from backend.transfers import measured
+from backend.transfers import link_given, measured
+from backend.web.access import refuse_on_bucket
 from backend.web.auth import CurrentStaff, optional_staff
 from backend.web.errors import ApiError, ErrorCode, documented
 from backend.web.office import image_type
@@ -205,11 +215,13 @@ def _showable(item: StorageItem) -> bool:
 
 
 def _kind(item: StorageItem) -> FileKind:
-    if item.mime_type in INLINE_IMAGES:
+    return FileKind.PDF if item.is_native else _kind_of(item.mime_type)
+
+
+def _kind_of(mime_type: str) -> FileKind:
+    if mime_type in INLINE_IMAGES:
         return FileKind.IMAGE
-    if item.mime_type == PDF or item.is_native:
-        return FileKind.PDF
-    return FileKind.OTHER
+    return FileKind.PDF if mime_type == PDF else FileKind.OTHER
 
 
 NO_STORE = {"Cache-Control": "private, no-store"}
@@ -249,28 +261,29 @@ async def stage_groups(
     return groups
 
 
-def _file(
-    request: Request, project: Project, item: StorageItem, stage: int, folder: str
-) -> FileOut:
-    """The file with its key: project, access version, stage, the folder it was
-    listed in, and the item, so a download can check it's still there."""
-    # Encrypted, not just signed: the key never reveals Drive or project ids.
-    key = keys.encrypt(
+def _new_key(request: Request, project: Project, names: dict) -> str:
+    """Encrypted, not just signed: a key never reveals Drive, project or file ids."""
+    return keys.encrypt(
         request.app.state.settings.app_secret,
         KEY_PURPOSE,
         json.dumps(
             {
                 "p": str(project.id),
                 "v": project.access_version,
-                "s": stage,
-                "f": folder,
-                "i": item.id,
+                **names,
                 "exp": int(time.time()) + KEY_HOURS * 3600,
             }
         ),
     )
+
+
+def _file(
+    request: Request, project: Project, item: StorageItem, stage: int, folder: str
+) -> FileOut:
+    """The file with its key: project, access version, stage, the folder it was
+    listed in, and the item, so a download can check it's still there."""
     return FileOut(
-        key=key,
+        key=_new_key(request, project, {"s": stage, "f": folder, "i": item.id}),
         name=shown_name(item),
         kind=_kind(item),
         size=item.size,
@@ -352,8 +365,9 @@ def _note_visible(visible: dict, entry, position: int, folder: str) -> None:
 
 
 async def _storage(request: Request, db: AsyncSession):
-    """The office's storage view, or None when there is none to read (no
-    connection, or Drive disconnected)."""
+    """The office's Drive view, or None when there is none to read (no
+    connection, or Drive disconnected). An office on the bucket is refused."""
+    refuse_on_bucket(getattr(request.state, "tenant", None))
     # `google` is set up at app start.
     return await storage_view(
         db, request.app.state.settings, getattr(request.app.state, "google", None)
@@ -361,10 +375,18 @@ async def _storage(request: Request, db: AsyncSession):
 
 
 async def storage_view(db: AsyncSession, settings, google):
-    """As `_storage`, outside a request too (the maintenance scan)."""
-    connection = await db.scalar(select(StorageConnection))
-    if connection is None:
+    """As `_storage`, outside a request too (the maintenance scan). None for an
+    office on the bucket: its old Drive folder is never read as its files."""
+    found = (
+        await db.execute(
+            select(StorageConnection, Tenant.file_store).join(
+                Tenant, Tenant.id == StorageConnection.tenant_id
+            )
+        )
+    ).first()
+    if found is None or found.file_store is FileStore.BUCKET:
         return None
+    connection = found[0]
     try:
         return storage_for(connection, settings, google)
     except StorageError as error:  # e.g. the office disconnected Drive
@@ -383,6 +405,7 @@ async def page_files(
     slug: str,
     response: Response,
     staff: CurrentStaff | None = Depends(optional_staff),
+    tenant: CurrentTenant = Depends(current_tenant),
     db: AsyncSession = Depends(get_tenant_session),
 ) -> PageFilesOut:
     project = await _readable(db, slug, staff, request)
@@ -390,6 +413,8 @@ async def page_files(
     # in the browser: a comment just posted must be there on a reload.
     talk = await threads(db, project.id)
     response.headers.update({**PAGE_HEADERS, **NO_STORE})
+    if tenant.file_store is FileStore.BUCKET:
+        return await _bucket_page(request, db, project, talk, staff)
     storage = await _storage(request, db)
     has_connection = await db.scalar(select(StorageConnection.id)) is not None
     rows = (
@@ -477,6 +502,167 @@ async def page_files(
         stages=stages,
         reference=current_request_id() if unavailable else None,
         updates=await _updates(db, project, visible),
+    )
+
+
+# -- an office on the bucket (A50): the same page, from the file tables -------------
+
+
+def _identity(version: FileVersion) -> str:
+    """What comments and events call a version: still its Drive id for a file
+    brought over, until those point at the file tables (plan section 15)."""
+    return version.drive_id or str(version.id)
+
+
+def _bucket_card(
+    request: Request, project: Project, shown: listing.ShownFile, now: datetime
+) -> FileOut:
+    """As `_document`: the current version, with the older ones under it."""
+
+    def one(version: FileVersion, name: str) -> FileOut:
+        return FileOut(
+            key=_new_key(request, project, {"b": str(version.id)}),
+            name=name,
+            kind=_kind_of(version.content_type),
+            size=version.size,
+            modified_at=version.created_at,
+        )
+
+    current = shown.current
+    card = one(current, shown.name)
+    if current.number >= 2:  # a first version is never numbered (A25)
+        card.version = current.number
+        card.updated = current.created_at > now - timedelta(days=versions.UPDATED_DAYS)
+    for version in shown.versions[1:]:
+        older = one(version, listing.full_name(shown.file, version.number))
+        older.version = version.number
+        card.older.append(older)
+    return card
+
+
+def _bucket_entry(request: Request, project: Project, entry, now: datetime) -> FileOut:
+    """As `_entry`: a file's card, or a comparison's under its title."""
+    if isinstance(entry, listing.ShownFile):
+        return _bucket_card(request, project, entry, now)
+    card = _bucket_card(request, project, entry.before, now)
+    after = _bucket_card(request, project, entry.after, now)
+    card.comparison = ComparisonOut(
+        after=after,
+        before_label=entry.comparison.before_label,
+        after_label=entry.comparison.after_label,
+        before_name=card.name,
+        after_name=after.name,
+    )
+    card.name = entry.comparison.title
+    card.modified_at = max(card.modified_at, after.modified_at)
+    card.updated = card.updated or after.updated
+    return card
+
+
+async def _bucket_page(
+    request: Request, db: AsyncSession, project: Project, talk, staff: CurrentStaff | None
+) -> PageFilesOut:
+    stage_ids = list(
+        await db.scalars(
+            select(ProjectStage.id)
+            .where(ProjectStage.project_id == project.id)
+            .order_by(ProjectStage.position)
+        )
+    )
+    found = await listing.stage_files(db, project.id, stage_ids)
+    now = datetime.now(UTC)
+    visible: dict = {}
+    stages = []
+    for position, stage_id in enumerate(stage_ids, start=1):
+        shown = StageFilesOut(position=position, groups=[])
+        shown.comments = [comment_out(c, staff) for c in talk.by_stage.get(stage_id, [])]
+        for group in found[stage_id]:
+            if not group.entries and staff is None:
+                continue  # an empty section: only staff see it
+            cards = []
+            for entry in group.entries:
+                pair = isinstance(entry, listing.ShownPair)
+                sides = (entry.before, entry.after) if pair else (entry,)
+                said = []
+                for side in sides:
+                    for version in side.versions:
+                        identity = _identity(version)
+                        said.append(identity)
+                        if pair:  # one entry under its title, as one card
+                            about = (
+                                position,
+                                entry.comparison.title,
+                                None,
+                                str(entry.comparison.id),
+                            )
+                        else:
+                            number = version.number if side.current.number >= 2 else None
+                            about = (position, side.name, number, None)
+                        visible[identity] = about
+                card = _bucket_entry(request, project, entry, now)
+                card.comments = [comment_out(c, staff) for c in talk.of_items(said)]
+                cards.append(card)
+            shown.groups.append(
+                GroupOut(folder=group.section.name if group.section else None, files=cards)
+            )
+        stages.append(shown)
+    return PageFilesOut(stages=stages, updates=await _updates(db, project, visible))
+
+
+async def _bucket_file(
+    request: Request,
+    db: AsyncSession,
+    project: Project,
+    key: str,
+    inline: bool,
+    staff: CurrentStaff | None,
+) -> Response:
+    """Sends the browser to a link that opens this one version for a few minutes.
+    The bytes never pass through the app (plan section 15, "Downloads")."""
+    try:
+        version_id = uuid.UUID(read_key(request, project, key).get("b", ""))
+    except ValueError:  # a key from before the switch: the page lists again
+        raise ApiError(404, ErrorCode.FILE_NOT_FOUND) from None
+    found = await listing.shown_version(db, project.id, version_id)
+    if found is None:
+        raise ApiError(404, ErrorCode.FILE_NOT_FOUND)  # archived, hidden or removed since
+    file, version = found
+    # Only what a browser shows safely opens in it; anything else downloads.
+    shown_inline = inline and _kind_of(version.content_type) is not FileKind.OTHER
+    disposition = _disposition(listing.full_name(file, version.number), shown_inline)
+    object_key, size = version.object_key, version.size
+    await db.close()  # signing asks Google: hold no connection meanwhile
+    try:
+        bucket = await files_bucket(request.app)
+        link = await bucket.download_link(object_key, disposition)
+    except StorageError as error:
+        raise _storage_failure(error, project, "link") from None
+    source = "preview" if shown_inline else "project_download"
+    link_given(request, project, size, source, staff=staff is not None)
+    # Never kept: the link stops working within minutes, and access may change.
+    return RedirectResponse(link, status_code=302, headers={**PAGE_HEADERS, **NO_STORE})
+
+
+@router.get("/api/local-objects/{token}", include_in_schema=False)
+async def local_object(request: Request, token: str) -> Response:
+    """The bucket's part, on this machine only: the token, like a signed link,
+    is what allows the download."""
+    settings = request.app.state.settings
+    if settings.deployed:
+        return Response(status_code=404)  # never a way to the server's disk
+    objects = local_objects(settings)
+    found = objects.opened(token)
+    if found is None or not objects.path(found[0]).is_file():
+        return Response(status_code=404)
+    key, disposition = found
+    return FileResponse(
+        objects.path(key),
+        media_type=objects.content_type(key),
+        headers={
+            **NO_STORE,
+            "Content-Disposition": disposition,
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
@@ -699,6 +885,8 @@ async def page_file(
 ) -> Response:
     try:
         project = await _readable(db, slug, staff, request)
+        if tenant.file_store is FileStore.BUCKET:
+            return await _bucket_file(request, db, project, key, inline, staff)
         storage, item = await _item(request, db, project, key)
         try:
             part = byte_range(request, item)
@@ -843,10 +1031,13 @@ async def page_file_thumb(
     slug: str,
     key: str,
     staff: CurrentStaff | None = Depends(optional_staff),
+    tenant: CurrentTenant = Depends(current_tenant),
     db: AsyncSession = Depends(get_tenant_session),
 ) -> Response:
     try:
         project = await _readable(db, slug, staff, request)
+        if tenant.file_store is FileStore.BUCKET:  # none made yet: the file's icon
+            return Response(status_code=404, headers=PAGE_HEADERS)
         storage, item = await _item(request, db, project, key)
         try:
             small = await storage.thumbnail(item, THUMB_SIZE)

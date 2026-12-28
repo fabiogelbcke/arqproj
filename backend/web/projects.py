@@ -64,6 +64,7 @@ from backend.storage.google_connect import ConnectError
 from backend.storage.models import ReaderStatus, StorageConnection, StorageKind
 from backend.tenancy.models import Feature, Locale
 from backend.tenancy.resolve import CurrentTenant, current_tenant
+from backend.web.access import refuse_on_bucket
 from backend.web.auth import CurrentStaff, current_staff, require_csrf
 from backend.web.covers import give_default_cover
 from backend.web.drive import writer_for
@@ -392,6 +393,7 @@ async def project_types(
 
 async def _folders(request: Request, db: AsyncSession) -> tuple[FolderMaker, str | None]:
     """Where the new folders go: the office's Drive folder, or locally its folder."""
+    refuse_on_bucket(current_tenant(request))
     connection = await db.scalar(select(StorageConnection))
     if connection is not None and connection.kind is StorageKind.FOLDER:
         if request.app.state.settings.deployed:

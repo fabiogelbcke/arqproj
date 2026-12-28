@@ -165,8 +165,9 @@ what an empty production needs):
 ## File buckets (A50)
 
 Created 14 Dec 2026 (Fabio approved): `arq-proj-portal-staging-files` and
-`arq-proj-portal-files`, Cloud Storage, `us-east1`, Standard. Nothing uses them
-until an office's `file_store` is `bucket` (plan section 15).
+`arq-proj-portal-files`, Cloud Storage, `us-east1`, Standard. The app knows its own
+as `FILES_BUCKET` (`deploy/<env>/service.yaml`) and reads it only for an office
+whose `file_store` is `bucket` (plan section 15); none is yet.
 
 - **Private:** uniform bucket-level access, public access prevention enforced.
   Browsers reach objects only through links the app signs.

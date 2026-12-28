@@ -123,9 +123,9 @@ class Storage(Protocol):
 
 def sorted_items(items: list[StorageItem]) -> list[StorageItem]:
     """By name as people read it: ignoring case and accents ("área" before "Planta")."""
-    return sorted(items, key=lambda item: (_reading_order(item.name), item.id))
+    return sorted(items, key=lambda item: (reading_order(item.name), item.id))
 
 
-def _reading_order(name: str) -> str:
+def reading_order(name: str) -> str:
     decomposed = unicodedata.normalize("NFKD", name)
     return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()

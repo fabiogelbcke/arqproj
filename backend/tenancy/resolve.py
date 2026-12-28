@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from backend.tenancy.models import Feature, Locale, Tenant, TenantDomain, TenantStatus
+from backend.tenancy.models import Feature, FileStore, Locale, Tenant, TenantDomain, TenantStatus
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +35,8 @@ class CurrentTenant:
     primary_host: str
     # Switched on for this office from the operator dashboard (A40).
     features: frozenset[Feature] = frozenset()
+    # Where its files are read from and written to, both (A50).
+    file_store: FileStore = FileStore.DRIVE
 
     def has(self, feature: Feature) -> bool:
         return feature in self.features
@@ -96,6 +98,7 @@ async def resolve(session: AsyncSession, raw_host: str | None) -> Resolution | N
         timezone=row.timezone,
         primary_host=primary_host,
         features=known_features(row.features),
+        file_store=row.file_store,
     )
     return Resolution(tenant=tenant, redirect_host=None if host == primary_host else primary_host)
 

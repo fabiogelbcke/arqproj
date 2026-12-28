@@ -92,6 +92,8 @@ class ErrorCode(StrEnum):
     INVALID_STAGE = "invalid_stage"  # unknown, already there, blank, or nowhere to move
     STAGE_NAME_TAKEN = "stage_name_taken"  # another of the project's stages has it (case aside)
     INVALID_MEETING = "invalid_meeting"  # title 1-40, ends after it starts, web link
+    # The office is on Unio's bucket (A50), where this part isn't built yet.
+    FILES_MOVING = "files_moving"
     FILES_UNAVAILABLE = "files_unavailable"  # Drive down or throttled: try again
     FILE_NOT_FOUND = "file_not_found"  # moved, deleted, or its link expired: reload
     FILE_TOO_LARGE = "file_too_large"  # over the upload limit (A31)
