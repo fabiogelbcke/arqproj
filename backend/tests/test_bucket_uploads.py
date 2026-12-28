@@ -186,6 +186,14 @@ async def test_a_file_kept_apart_gets_a_name_of_its_own(client, office, owner):
     assert sorted(shown) == ["Planta (2).pdf", "Planta (3).pdf", "Planta.pdf"]
 
 
+async def test_a_name_as_long_as_they_get_still_gets_one_of_its_own(client, office, owner):
+    long = "a" * 200
+    for _n in range(2):
+        await upload(client, owner, office, f"{long}.pdf")
+    ((_folder, shown),) = names(await groups(client))
+    assert sorted(shown) == ["a" * 196 + " (2).pdf", f"{long}.pdf"]
+
+
 async def test_an_upload_that_never_ends_holds_no_name(client, office, owner):
     await start(client, owner, office)
     await upload(client, owner, office)
@@ -278,6 +286,46 @@ async def test_the_bucket_failing_never_holds_the_maintenance_pass(
     await send(client, owner, await start(client, owner, office))
     await aged(db_session, 10)
     assert (await failed(), opened) == (usual, [1])
+
+
+async def test_one_upload_going_wrong_leaves_the_others_and_the_pass(
+    app, client, office, owner, db_session, monkeypatch, caplog
+):
+    for name in ("Um.pdf", "Dois.pdf"):
+        await send(client, owner, await start(client, owner, office, name))
+    await aged(db_session, 10)
+    real, asked = uploads.finish, []
+
+    async def first_breaks(*args):
+        asked.append(1)
+        if len(asked) == 1:
+            raise RuntimeError("a bug")
+        return await real(*args)
+
+    monkeypatch.setattr(uploads, "finish", first_breaks)
+
+    async def opener():
+        return await files_bucket(app)
+
+    assert await uploads.finish_unreported(db_session, opener, office.project) == 1
+    assert "a bug" in caplog.text
+    assert len(names(await groups(client))[0][1]) == 1
+
+
+async def test_a_proposals_unreported_upload_is_finished_too(
+    app, client, office, owner, db_session
+):
+    await send(client, owner, await start(client, owner, office))
+    await aged(db_session, 10)
+    await db_session.execute(
+        update(Project).where(Project.id == office.project).values(status="proposal")
+    )
+    report = await run_maintenance(
+        app.state.sessionmaker, app.state.settings, None, bucket=lambda: files_bucket(app)
+    )
+    assert report.new_files == 1
+    assert (await db_session.scalar(select(FileVersion))).ready_at is not None
+    assert await events(db_session, office) == []  # no news before it is published
 
 
 async def test_news_of_a_bucket_file_is_in_the_update_email(app, client, office, owner, db_session):

@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.documents import versions
 from backend.files.listing import full_name
-from backend.files.models import File, FilePurpose, FileSection, FileVersion
+from backend.files.models import FILE_NAME_MAX, File, FilePurpose, FileSection, FileVersion
 from backend.notifications.events import record
 from backend.notifications.models import EventKind
 from backend.projects.models import Project, ProjectStage
@@ -77,7 +77,8 @@ def _free_name(files: list[File], name: str, extension: str) -> str:
     taken = {_key(f.name, f.extension) for f in files}
     free, n = name, 2
     while _key(free, extension) in taken:
-        free, n = f"{name} ({n})", n + 1
+        ending = f" ({n})"
+        free, n = name[: FILE_NAME_MAX - len(ending)].rstrip() + ending, n + 1
     return free
 
 
@@ -237,22 +238,27 @@ async def finish(db: AsyncSession, bucket, project_id: uuid.UUID, version_id: uu
     return True
 
 
+def unreported() -> tuple:
+    """Which versions were sent a while ago and not finished, as conditions."""
+    now = datetime.now(UTC)
+    return (
+        FileVersion.ready_at.is_(None),
+        FileVersion.created_at < now - UNREPORTED_AFTER,
+        FileVersion.created_at > now - SESSION_LIFE,
+    )
+
+
 async def finish_unreported(
     db: AsyncSession, open_bucket: Callable[[], Awaitable[Bucket]], project_id: uuid.UUID
 ) -> int:
     """The maintenance pass: uploads that arrived though no browser said so. The
-    bucket is opened only when some wait, and its trouble never stops the pass."""
-    now = datetime.now(UTC)
+    bucket is opened only when some wait. Nothing that fails here stops the pass:
+    the project's emails and reminders still go."""
     waiting = list(
         await db.scalars(
             select(FileVersion.id)
             .join(File, File.id == FileVersion.file_id)
-            .where(
-                File.project_id == project_id,
-                FileVersion.ready_at.is_(None),
-                FileVersion.created_at < now - UNREPORTED_AFTER,
-                FileVersion.created_at > now - SESSION_LIFE,
-            )
+            .where(File.project_id == project_id, *unreported())
         )
     )
     await db.commit()
@@ -260,7 +266,13 @@ async def finish_unreported(
     try:
         bucket = await open_bucket() if waiting else None
         for version_id in waiting:
-            finished += await finish(db, bucket, project_id, version_id)
+            try:
+                finished += await finish(db, bucket, project_id, version_id)
+            except StorageError:
+                raise
+            except Exception:  # a bug with this one: the others go on
+                await db.rollback()
+                log.exception("uploads: finishing %s/%s failed", project_id, version_id)
     except StorageError as error:  # the next pass asks again
         log.error(
             "uploads: asking the bucket about %s failed: %s %s",
