@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { COVER_OUTPUT, LOGO_OUTPUT, centred, clearBackground, contentBox, flatBackground, outputSize } from "./imageCrop";
+import { COVER_OUTPUT, LOGO_OUTPUT, centred, clearBackground, contentBox, flatBackground, loadImage, outputSize } from "./imageCrop";
 
 /** An image of `rows` (one letter a pixel): "." background, "#" drawing, "w" white. */
 function image(rows: string[], background: [number, number, number, number]) {
@@ -90,5 +90,25 @@ describe("a crop's shape and size", () => {
       width: 1200,
       height: 240,
     });
+  });
+});
+
+describe("loading the image to crop", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("asks for it so that one from Unio's bucket can still be saved once cropped", async () => {
+    const set: string[] = [];
+    class FakeImage {
+      set crossOrigin(value: string) {
+        set.push(`crossOrigin ${value}`);
+      }
+      set src(value: string) {
+        set.push(`src ${value}`);
+      }
+      decode = async () => {};
+    }
+    vi.stubGlobal("Image", FakeImage);
+    await loadImage("/api/pages/casa/files/k1");
+    expect(set).toEqual(["crossOrigin anonymous", "src /api/pages/casa/files/k1"]);
   });
 });

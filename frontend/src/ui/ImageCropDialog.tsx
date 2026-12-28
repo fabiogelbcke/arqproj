@@ -150,7 +150,9 @@ export function ImageCropDialog({
                   onChange={(_pixels, percent) => setCrop(percent)}
                   onComplete={(_pixels, percent) => setSettled(percent)}
                 >
-                  <img ref={shown} src={cleared && clean ? clean.url : source} alt={t("crop.imageAlt")} />
+                  {/* crossOrigin: a project image may come from Unio's bucket (A50),
+                      and the browser only lets one asked for this way be cropped. */}
+                  <img ref={shown} crossOrigin="anonymous" src={cleared && clean ? clean.url : source} alt={t("crop.imageAlt")} />
                 </ReactCrop>
               )}
             </div>
