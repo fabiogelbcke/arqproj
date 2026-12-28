@@ -4,8 +4,8 @@ An upload is a `file_versions` row from the start, not ready, so nothing that
 arrives is ever lost track of; pages show ready versions only. A new file's row
 waits archived: it holds no name while its bytes travel, and takes one that is
 free only when they are in. A version keeps the number it was given, which the
-app can't change later: sending the same file again after a failure goes on with
-the row the failed one left, so its number isn't skipped.
+app can't change later: the browser sending the same file again after a failure
+says so and goes on with the row the failed one left, so its number isn't skipped.
 
 `finish` makes a version ready once the bucket holds all of it. The browser asks
 for it; the maintenance pass does it for uploads that arrived and were never
@@ -125,37 +125,31 @@ async def begin_file(
     return version
 
 
-async def settle_last(db: AsyncSession, bucket, file: File) -> None:
-    """Before another version: one that arrived whole and was never reported is
-    finished first. Its key is taken, so nothing more could be sent to it. Commits."""
-    file_id, project_id = file.id, file.project_id
-    last = await db.scalar(
-        select(FileVersion)
-        .where(FileVersion.file_id == file_id)
-        .order_by(FileVersion.number.desc())
-        .limit(1)
-    )
-    if last is not None and last.ready_at is None:
-        await finish(db, bucket, project_id, last.id)
-
-
 async def begin_version(
-    db: AsyncSession, file: File, size: int, content_type: str, user_id
+    db: AsyncSession,
+    file: File,
+    size: int,
+    content_type: str,
+    user_id,
+    again: uuid.UUID | None = None,
 ) -> FileVersion:
+    """`again`: the version an upload of this same file was for, when it broke.
+    Only the browser knows it is the same file: two may well have the same size."""
     # One at a time for this file, so two never take one number.
     await db.execute(select(File.id).where(File.id == file.id).with_for_update())
-    last = await db.scalar(
-        select(FileVersion)
-        .where(FileVersion.file_id == file.id)
-        .order_by(FileVersion.number.desc())
-        .limit(1)
-    )
-    if (
-        last is not None
-        and last.ready_at is None
-        and (last.size, last.content_type, last.created_by) == (size, content_type, user_id)
-    ):
-        return last  # the same file again, after an upload that broke
+    if again is not None:
+        broken = await db.scalar(
+            select(FileVersion)
+            .where(FileVersion.id == again, FileVersion.file_id == file.id)
+            .execution_options(populate_existing=True)
+        )
+        if (
+            broken is not None
+            and broken.ready_at is None
+            and (broken.size, broken.content_type, broken.created_by)
+            == (size, content_type, user_id)
+        ):
+            return broken
     version = _version(file, await next_number(db, file.id), size, content_type, user_id)
     db.add(version)
     await db.flush()

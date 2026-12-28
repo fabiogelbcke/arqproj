@@ -13,6 +13,7 @@ from backend.notifications.scan import run_maintenance
 from backend.projects.models import Project
 from backend.storage.base import StorageError, StorageProblem
 from backend.storage.bucket import files_bucket, local_objects
+from backend.storage.models import StorageConnection
 from backend.tests import test_bucket_pages, test_office, test_page_files
 from backend.tests.test_bucket_pages import PDF, groups, names
 from backend.web import bucket_uploads
@@ -147,10 +148,23 @@ async def test_the_same_file_sent_again_after_a_break_keeps_its_number(
 ):
     await upload(client, owner, office)
     key = await key_of(client)
-    await start(client, owner, office, version_of=key)  # breaks: nothing arrives
-    await upload(client, owner, office, version_of=key)
+    broke = await start(client, owner, office, version_of=key)  # nothing arrives
+    again = broke.json()["upload"]
+    await upload(client, owner, office, version_of=key, again=again)
     numbers = sorted(await db_session.scalars(select(FileVersion.number)))
     assert numbers == [1, 2]
+
+
+async def test_two_different_files_of_one_size_are_two_versions(client, office, owner):
+    await upload(client, owner, office)
+    key = await key_of(client)
+    first = await start(client, owner, office, data=b"%PDF um..", version_of=key)
+    second = await start(client, owner, office, data=b"%PDF dois", version_of=key)
+    for opened, data in ((first, b"%PDF um.."), (second, b"%PDF dois")):
+        assert (await send(client, owner, opened, data)).status_code == 201
+        assert (await done(client, owner, office, opened)).status_code == 204
+    (card,) = (await groups(client))[0]["files"]
+    assert (card["version"], len(card["older"])) == (3, 2)
 
 
 async def test_a_version_that_arrived_unreported_is_not_sent_over(
@@ -161,7 +175,7 @@ async def test_a_version_that_arrived_unreported_is_not_sent_over(
     key = await key_of(client)
     lost = await start(client, owner, office, version_of=key)
     await send(client, owner, lost)  # and the tab closes
-    await upload(client, owner, office, version_of=key)
+    await upload(client, owner, office, version_of=key, again=lost.json()["upload"])
     (card,) = (await groups(client))[0]["files"]
     assert (card["version"], len(card["older"])) == (3, 2)
     assert len(await events(db_session, office)) == 3
@@ -341,6 +355,30 @@ async def test_news_of_a_bucket_file_is_in_the_update_email(app, client, office,
     assert [news.files for news in summary.news] == [1]
     await db_session.execute(update(File).values(archived_at=now))  # taken down since
     assert not await digest.summarize(db_session, None, project, told, about, now)
+
+
+async def test_a_disconnected_drive_leaves_the_page_up(client, office, owner, db_session):
+    """Its files aren't there any more."""
+    await upload(client, owner, office)
+    await db_session.execute(
+        update(StorageConnection)
+        .where(StorageConnection.tenant_id == office.tenant)
+        .values(
+            kind="google",
+            writer_status="none",
+            reader_identity="leitor@exemplo.com",
+            root_id="pasta",
+        )
+    )
+    connection = await db_session.scalar(
+        select(StorageConnection)
+        .where(StorageConnection.tenant_id == office.tenant)
+        .execution_options(populate_existing=True)
+    )
+    assert connection.disconnected
+    visitor = {"host": owner["host"]}
+    assert (await client.get("/api/pages/casa-jardim", headers=visitor)).status_code == 200
+    assert names(await groups(client)) == [(None, ["Planta.pdf"])]
 
 
 async def test_a_draft_projects_uploads_are_no_news(client, office, owner, db_session):
