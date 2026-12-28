@@ -63,7 +63,8 @@ from backend.projects.stages import stage_texts
 from backend.proposals.content import ProposalContent
 from backend.security import keys
 from backend.storage.models import StorageConnection
-from backend.tenancy.models import Feature, Locale
+from backend.storage.objects import MAX_FILE_SIZE
+from backend.tenancy.models import Feature, FileStore, Locale
 from backend.tenancy.resolve import CurrentTenant, current_tenant
 from backend.web import attempts
 from backend.web.access import changeable
@@ -180,6 +181,8 @@ class StaffView(BaseModel):
     row_version: int
     # Who gets the project's updates (A32): edit mode says when nobody does.
     recipients: list[RecipientOut] = []
+    # The largest file it may send, on Unio's own bucket (A50); None: Drive's 100 MB.
+    upload_max_mb: int | None = None
 
 
 class PageOut(BaseModel):
@@ -435,7 +438,9 @@ async def page(
     project = await _readable(db, slug, staff, request, proposal_ok=True)
     shown = await _page(db, tenant, project, slug)
     if staff is not None:
+        on_bucket = tenant.file_store is FileStore.BUCKET
         shown.staff = StaffView(
+            upload_max_mb=MAX_FILE_SIZE // 1_000_000 if on_bucket else None,
             project_id=project.id,
             status=project.status,
             row_version=project.row_version,

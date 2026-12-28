@@ -18,6 +18,7 @@ from backend.notifications.email import sender_for
 from backend.notifications.scan import run_maintenance
 from backend.notifications.whatsapp import whatsapp_sender_for
 from backend.settings import Settings
+from backend.storage.bucket import open_bucket
 from backend.storage.google import GoogleDriveStorage, ServerIdentity
 
 
@@ -34,6 +35,7 @@ async def main() -> None:
                 google,
                 sender,
                 whatsapp=whatsapp_sender_for(settings, http),
+                bucket=lambda: open_bucket(settings, http),
             )
     finally:
         await engine.dispose()

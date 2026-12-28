@@ -7793,6 +7793,99 @@
         }
       }
     },
+    "/api/projects/{project_id}/stages/{position}/uploads/done": {
+      "post": {
+        "summary": "Upload Done",
+        "description": "The browser sent all of a file to the bucket: checked there, then shown.\nAsked again, it answers the same.",
+        "operationId": "upload_done_api_projects__project_id__stages__position__uploads_done_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "position",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Position"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadDoneIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/stages/{position}/uploads/check": {
       "post": {
         "summary": "Check Upload",
@@ -14704,6 +14797,17 @@
             "type": "array",
             "title": "Recipients",
             "default": []
+          },
+          "upload_max_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upload Max Mb"
           }
         },
         "type": "object",
@@ -15111,6 +15215,20 @@
         "title": "UpdateOut",
         "description": "One entry of the page's \"Atualizações\" (A28), newest first. The page words\nit from what it shows now (the stage's title and note, the meeting)."
       },
+      "UploadDoneIn": {
+        "properties": {
+          "upload": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Upload"
+          }
+        },
+        "type": "object",
+        "required": [
+          "upload"
+        ],
+        "title": "UploadDoneIn"
+      },
       "UploadFailedIn": {
         "properties": {
           "name": {
@@ -15202,6 +15320,17 @@
           "upload_url": {
             "type": "string",
             "title": "Upload Url"
+          },
+          "upload": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upload"
           }
         },
         "type": "object",

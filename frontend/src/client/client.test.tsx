@@ -1841,6 +1841,29 @@ describe("edit mode", () => {
       );
     });
 
+    it("says a file sent to Unio's own storage is all there, asking again after a break", async () => {
+      let asked = 0;
+      const { sent } = asEditor({
+        "POST /api/projects/p-1/stages/2/uploads": () => ({
+          body: { upload_url: "https://upload.example/s1", upload: "u1" },
+        }),
+        "POST /api/projects/p-1/stages/2/uploads/done": () =>
+          (asked += 1) === 1 ? { status: 503, body: { error: "files_unavailable" } } : { status: 204 },
+      });
+      await startEditing();
+      const stage = screen.getByRole("region", { name: "Levantamento" });
+      await userEvent.upload(
+        await within(stage).findByLabelText("Enviar arquivos para a etapa"),
+        new File(["%PDF"], "Corte.pdf", { type: "application/pdf" }),
+      );
+      const said = () => sent.filter((r) => r.path.endsWith("/uploads/done")).map((r) => r.body);
+      const listed = () => sent.filter((r) => r.method === "GET" && r.path === "/api/pages/casa-jardim/files").length;
+      await waitFor(() => expect(said()).toEqual([{ upload: "u1" }]));
+      expect(listed()).toBe(1); // not shown before the server has it
+      await waitFor(() => expect(said()).toEqual([{ upload: "u1" }, { upload: "u1" }]), { timeout: 4000 });
+      await waitFor(() => expect(listed()).toBe(2));
+    });
+
     it("keeps a card's open list of versions when the page lists again, though its key is new", async () => {
       // Every listing encrypts the keys afresh: a card keyed by one would be made anew.
       let listed = 0;

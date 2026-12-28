@@ -19,11 +19,17 @@ from backend.storage.base import StorageError, StorageProblem
 from backend.storage.objects import DOWNLOAD_WINDOW_SECONDS, ObjectStore
 
 LOCAL_PURPOSE = "local-object"
+LOCAL_UPLOAD_PURPOSE = "local-object-upload"
+LOCAL_UPLOAD_SECONDS = 3600
 LOCAL_FOLDER = "_bucket"
 
 
-class Links(Protocol):
+class Bucket(Protocol):
     async def download_link(self, key: str, disposition: str) -> str: ...
+
+    async def start_upload(self, key: str, size: int, content_type: str, origin: str) -> str: ...
+
+    async def size_of(self, key: str) -> int | None: ...
 
 
 class LocalObjects:
@@ -60,11 +66,33 @@ class LocalObjects:
 
     def opened(self, token: str) -> tuple[str, str] | None:
         """The key and disposition a link names, while it is valid."""
+        found = self._read(LOCAL_PURPOSE, token)
+        return found and (found["k"], found["d"])
+
+    async def start_upload(self, key: str, size: int, content_type: str, origin: str) -> str:
+        expires = int(time.time()) + LOCAL_UPLOAD_SECONDS
+        token = keys.encrypt(
+            self._secret,
+            LOCAL_UPLOAD_PURPOSE,
+            json.dumps({"k": key, "s": size, "c": content_type, "exp": expires}),
+        )
+        return f"/api/local-objects/{token}"
+
+    def expected(self, token: str) -> tuple[str, int, str] | None:
+        """The key, size and type an upload's address is for, while it is valid."""
+        found = self._read(LOCAL_UPLOAD_PURPOSE, token)
+        return found and (found["k"], found["s"], found["c"])
+
+    async def size_of(self, key: str) -> int | None:
+        path = self.path(key)
+        return path.stat().st_size if path.is_file() else None
+
+    def _read(self, purpose: str, token: str) -> dict | None:
         try:
-            found = json.loads(keys.decrypt(self._secret, LOCAL_PURPOSE, token))
+            found = json.loads(keys.decrypt(self._secret, purpose, token))
         except (keys.BadToken, ValueError):
             return None
-        return None if found["exp"] < time.time() else (found["k"], found["d"])
+        return None if found["exp"] < time.time() else found
 
 
 def local_objects(settings) -> LocalObjects:
@@ -74,7 +102,8 @@ def local_objects(settings) -> LocalObjects:
 _opening = anyio.Lock()
 
 
-async def files_bucket(app) -> Links:
+async def files_bucket(app) -> Bucket:
+    """For a request: opened once, and kept for the app's life."""
     settings = app.state.settings
     if settings.files_bucket is None:
         if settings.deployed:
@@ -83,11 +112,18 @@ async def files_bucket(app) -> Links:
     async with _opening:
         store = getattr(app.state, "files_bucket", None)
         if store is None:
-            from google.auth.exceptions import GoogleAuthError
-
-            try:
-                store = await ObjectStore.for_bucket(app.state.http, settings.files_bucket)
-            except GoogleAuthError as error:
-                raise StorageError(StorageProblem.UNAVAILABLE, str(error)) from error
+            store = await open_bucket(settings, app.state.http)
             app.state.files_bucket = store
         return store
+
+
+async def open_bucket(settings, http) -> Bucket:
+    """As `files_bucket`, outside the app (the maintenance command)."""
+    if settings.files_bucket is None:
+        return local_objects(settings)
+    from google.auth.exceptions import GoogleAuthError
+
+    try:
+        return await ObjectStore.for_bucket(http, settings.files_bucket)
+    except GoogleAuthError as error:
+        raise StorageError(StorageProblem.UNAVAILABLE, str(error)) from error

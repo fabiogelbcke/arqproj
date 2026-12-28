@@ -508,12 +508,6 @@ async def page_files(
 # -- an office on the bucket (A50): the same page, from the file tables -------------
 
 
-def _identity(version: FileVersion) -> str:
-    """What comments and events call a version: still its Drive id for a file
-    brought over, until those point at the file tables (plan section 15)."""
-    return version.drive_id or str(version.id)
-
-
 def _bucket_card(
     request: Request, project: Project, shown: listing.ShownFile, now: datetime
 ) -> FileOut:
@@ -586,7 +580,7 @@ async def _bucket_page(
                 said = []
                 for side in sides:
                     for version in side.versions:
-                        identity = _identity(version)
+                        identity = listing.identity(version)
                         said.append(identity)
                         if pair:  # one entry under its title, as one card
                             about = (
@@ -664,6 +658,31 @@ async def local_object(request: Request, token: str) -> Response:
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.put("/api/local-objects/{token}", status_code=201, include_in_schema=False)
+async def receive_local_object(request: Request, token: str) -> Response:
+    """The bucket's part, on this machine only: takes an upload whole."""
+    settings = request.app.state.settings
+    if settings.deployed:
+        return Response(status_code=404)
+    objects = local_objects(settings)
+    expected = objects.expected(token)
+    if expected is None:
+        return Response(status_code=404)
+    key, size, kind = expected
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > size:
+            return Response(status_code=413)
+    if len(data) != size:
+        return Response(status_code=400)
+    try:
+        objects.write(key, bytes(data), kind)
+    except FileExistsError:
+        return Response(status_code=412)  # a key is written once, as in the bucket
+    return Response(status_code=201)
 
 
 UPDATES_SHOWN = 30

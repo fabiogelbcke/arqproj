@@ -285,20 +285,20 @@ async def test_the_bucket_failing_shows_a_page_with_the_code(client, office, mon
 
 
 async def test_what_works_only_in_drive_is_refused(client, office, owner, files):
-    """Nothing may reach the folder the office has left: not an upload, a new
-    section or a new project's folders."""
-    page = (await client.get("/api/pages/casa-jardim", headers=owner)).json()
-    row = page["staff"]["row_version"]
-    stage = f"/api/projects/{office.project}/stages/1"
+    """Nothing may reach the folder the office has left."""
+    version = await office.version(await office.file("Planta"))
+    row = (await client.get("/api/pages/casa-jardim", headers=owner)).json()["staff"]["row_version"]
+    key = (await groups(client))[0]["files"][0]["key"]
     before = sorted(files.rglob("*"))
     for path, body in (
-        (f"{stage}/uploads", {"row_version": row, "name": "Nova.pdf", "size": 3}),
-        (f"{stage}/uploads/check", {"row_version": row, "names": ["Nova.pdf"]}),
-        (f"{stage}/folders", {"row_version": row, "name": "Nova"}),
+        (f"/api/pages/casa-jardim/files/{key}/hide", {}),
+        (f"/api/pages/casa-jardim/files/{key}/rename", {"name": "Outra"}),
+        (f"/api/pages/casa-jardim/files/{key}/move", {"row_version": row, "position": 2}),
     ):
         response = await client.post(path, json=body, headers=owner)
         assert (response.status_code, response.json()["error"]) == (503, "files_moving"), path
     assert sorted(files.rglob("*")) == before
+    assert version.ready_at is not None
 
 
 async def test_the_background_scan_never_reads_the_old_folder(app, client, db_session, owner):

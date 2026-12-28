@@ -16,6 +16,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.files.models import File, FileComparison, FilePurpose, FileSection, FileVersion
+from backend.projects.models import ProjectStage
 from backend.storage.base import reading_order
 
 
@@ -53,6 +54,12 @@ def full_name(file: File, number: int = 1) -> str:
     it had, or would have had, on Drive (A25)."""
     stem = file.name if number < 2 else f"{file.name} v{number}"
     return f"{stem}.{file.extension}" if file.extension else stem
+
+
+def identity(version: FileVersion) -> str:
+    """What comments and events call a version: still its Drive id for a file
+    brought over, until those point at the file tables (plan section 15)."""
+    return version.drive_id or str(version.id)
 
 
 def _shown():
@@ -117,6 +124,33 @@ async def stage_files(
     ):
         groups[section.stage_id].append(ShownGroup(section, entries(section.stage_id, section.id)))
     return groups
+
+
+async def current_version(
+    db: AsyncSession, project_id: uuid.UUID, file_id: uuid.UUID
+) -> FileVersion | None:
+    """A file's current version, if the project's page shows it now."""
+    return await db.scalar(
+        select(FileVersion)
+        .join(File, File.id == FileVersion.file_id)
+        .outerjoin(FileSection, FileSection.id == File.section_id)
+        .where(File.project_id == project_id, File.id == file_id, _shown())
+        .order_by(FileVersion.number.desc())
+        .limit(1)
+    )
+
+
+async def shown_places(db: AsyncSession, project_id: uuid.UUID) -> dict[str, int]:
+    """Every version the page shows now, by what events call it (`identity`), with
+    its stage's position."""
+    rows = await db.execute(
+        select(FileVersion, ProjectStage.position)
+        .join(File, File.id == FileVersion.file_id)
+        .join(ProjectStage, ProjectStage.id == File.stage_id)
+        .outerjoin(FileSection, FileSection.id == File.section_id)
+        .where(File.project_id == project_id, _shown())
+    )
+    return {identity(version): position for version, position in rows}
 
 
 async def shown_version(

@@ -31,8 +31,11 @@ type Staff = NonNullable<Page["staff"]>;
 type FileItem = Schemas["FileOut"];
 type Match = Schemas["MatchOut"];
 
-export const UPLOAD_MAX_MB = 100; // the server checks it too
-const UPLOAD_MAX = UPLOAD_MAX_MB * 1024 * 1024;
+export const UPLOAD_MAX_MB = 100; // on Drive
+
+/** The largest file this office may send, in MB: more on Unio's own storage (A50). */
+export const maxMb = (staff: Staff) => staff.upload_max_mb ?? UPLOAD_MAX_MB;
+const maxBytes = (staff: Staff) => maxMb(staff) * 1024 * 1024; // the server checks it too
 
 // Waits before trying again after a break: about half a minute in all.
 const RETRY_WAITS = [1000, 2000, 4000, 8000, 16000];
@@ -150,7 +153,7 @@ export async function sendFile(
   }
 }
 
-const message = (failure: unknown) => errorMessage(failure, { max: UPLOAD_MAX_MB });
+const message = (failure: unknown, max: number) => errorMessage(failure, { max });
 
 /** Opens the upload and sends the file. `versionOf`: a file's key, to save this
  *  one as the next version of its document, in its folder; else `section`, the
@@ -163,7 +166,7 @@ export async function uploadFile(
   versionOf?: string,
   section?: string,
 ): Promise<void> {
-  if (file.size > UPLOAD_MAX) throw new ApiError("file_too_large");
+  if (file.size > maxBytes(staff)) throw new ApiError("file_too_large");
   const path = { project_id: staff.project_id, position };
   const opened = await call(
     api.POST("/api/projects/{project_id}/stages/{position}/uploads", {
@@ -187,6 +190,24 @@ export async function uploadFile(
         ) // always an error: "upload_failed", with the support code
       : Promise.reject(broke),
   );
+  if (opened.upload) await reportDone(path, opened.upload);
+}
+
+/** Says the file is all there, so the page shows it (A50). The bytes are safe by
+ *  now: a break here is tried again, and the server finds it by itself later. */
+async function reportDone(path: { project_id: string; position: number }, upload: string, waits: number[] = RETRY_WAITS) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await call(
+        api.POST("/api/projects/{project_id}/stages/{position}/uploads/done", { params: { path }, body: { upload } }),
+      );
+      return;
+    } catch (failure) {
+      const again = failure instanceof ApiError && ["network", "files_unavailable"].includes(failure.code);
+      if (!again || attempt >= waits.length) throw failure;
+      await new Promise((resume) => setTimeout(resume, waits[attempt]));
+    }
+  }
 }
 
 type Answer = "version" | "separate" | "cancel";
@@ -284,7 +305,7 @@ export function StageDrop({
       setSending((all) => all.filter((item) => item.id !== id));
       return true;
     } catch (failure) {
-      update(id, { failed: message(failure) });
+      update(id, { failed: message(failure, maxMb(staff)) });
       return false;
     }
   };
@@ -293,7 +314,7 @@ export function StageDrop({
    *  One question at a time; the files then go up together. One too large asks
    *  nothing: it fails on its own when sent. */
   const choose = async (files: File[]) => {
-    const names = files.filter((file) => file.size <= UPLOAD_MAX).map((file) => file.name);
+    const names = files.filter((file) => file.size <= maxBytes(staff)).map((file) => file.name);
     // The server takes so many names a check: a large drop asks in batches.
     const matches: Match[] = [];
     for (let from = 0; from < names.length; from += LIMITS.uploadCheckNames) {
@@ -311,7 +332,7 @@ export function StageDrop({
     }
     const chosen: { file: File; versionOf?: string }[] = [];
     for (const file of files) {
-      const match = file.size <= UPLOAD_MAX && matches.find((candidate) => candidate.name === file.name);
+      const match = file.size <= maxBytes(staff) && matches.find((candidate) => candidate.name === file.name);
       if (!match) {
         chosen.push({ file });
         continue;
@@ -330,7 +351,7 @@ export function StageDrop({
     try {
       chosen = await choose(files);
     } catch (failure) {
-      toastError(failure, { max: UPLOAD_MAX_MB });
+      toastError(failure, { max: maxMb(staff) });
       return;
     }
     const queued = chosen.map(({ file, versionOf }) => ({ id: listed(file), file, versionOf }));
@@ -433,8 +454,8 @@ export function StageDrop({
           <label htmlFor={inputId}>{touch ? t("edit.tapToChoose") : t("edit.chooseFiles")}</label>
           <small>
             {section
-              ? t("edit.dropNoteSection", { section, max: UPLOAD_MAX_MB })
-              : t("edit.dropNote", { folder, max: UPLOAD_MAX_MB })}
+              ? t("edit.dropNoteSection", { section, max: maxMb(staff) })
+              : t("edit.dropNote", { folder, max: maxMb(staff) })}
           </small>
         </div>
       )}
@@ -540,7 +561,7 @@ export function FileMenu({
       toast(t("edit.newVersionSent", { name: file.name }));
       onChanged(); // the page lists Drive again (A10)
     } catch (failure) {
-      toastError(failure, { max: UPLOAD_MAX_MB });
+      toastError(failure, { max: maxMb(page.staff!) });
     } finally {
       setBusy(false);
       setSendingVersion(null);
@@ -554,7 +575,7 @@ export function FileMenu({
       toast(done);
       onChanged();
     } catch (failure) {
-      toastError(failure, { max: UPLOAD_MAX_MB });
+      toastError(failure, { max: maxMb(page.staff!) });
     } finally {
       setBusy(false);
     }

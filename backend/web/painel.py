@@ -42,7 +42,9 @@ CONTENT_SECURITY_POLICY = "; ".join(
         # Uploads go from the browser straight to Google's upload session (A31).
         # Product analytics (A39): events to PostHog (US), and its settings from
         # its assets host. Only sending: its scripts come bundled in ours.
-        "connect-src 'self' https://www.googleapis.com https://us.i.posthog.com"
+        # (`storage.`: into Unio's own bucket, A50.)
+        "connect-src 'self' https://www.googleapis.com https://storage.googleapis.com"
+        " https://us.i.posthog.com"
         " https://us-assets.i.posthog.com",
         "object-src 'none'",
         "base-uri 'self'",
