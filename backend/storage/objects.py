@@ -347,10 +347,12 @@ class ObjectStore:
                         return response
                     if kept < start:  # pieces it confirmed before are gone
                         raise StorageError(StorageProblem.UNAVAILABLE, f"upload lost bytes: {span}")
-                    if kept != held or not content:
+                    if kept != held or (kept < end and not content):
                         held = kept
                         continue  # send what it doesn't hold, at once
-                    detail = f"upload kept nothing of {span}"
+                    # Nothing new kept, or all of it held and still not finished:
+                    # a failure, so it waits and gives up in the end.
+                    detail = f"upload got no further with {span}"
                 elif status == 412:
                     raise AlreadyWritten(span)
                 else:
