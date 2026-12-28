@@ -76,7 +76,7 @@ async def test_renaming_keeps_versions_and_extension(client, office, owner):
 @pytest.mark.parametrize(
     ("name", "status", "error"),
     [
-        ("corte", 409, "file_name_taken"),
+        ("Corte", 409, "file_name_taken"),
         ("Planta v3", 422, "file_name_invalid"),
         ("Sala (antes)", 422, "file_name_invalid"),
         ("  ", 422, "file_name_invalid"),
@@ -103,9 +103,19 @@ async def test_a_file_moves_to_another_stage_or_section(client, office, owner, d
 
 async def test_a_file_never_lands_beside_one_of_its_name(client, office, owner):
     await office.version(await office.file())
-    await office.version(await office.file("planta", stage=1))
+    await office.version(await office.file("Planta", stage=1))
     response = await move(client, owner, 2)
     assert (response.status_code, response.json()["error"]) == (409, "file_name_taken")
+
+
+async def test_a_name_that_only_looks_alike_is_free(client, office, owner):
+    await office.version(await office.file("Corte A"))
+    await office.version(await office.file("Planta"))
+    key = await key_of(client, owner, "Planta.pdf")
+    response = await client.post(
+        f"{PAGE}/files/{key}/rename", json={"name": "Corte-A"}, headers=owner
+    )
+    assert response.status_code == 204, response.text
 
 
 async def test_half_a_comparison_does_not_change_stage(client, office, owner, db_session):

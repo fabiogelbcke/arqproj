@@ -117,10 +117,10 @@ async def test_a_part_of_a_file_is_never_shown(client, office, owner, app, db_se
 
 async def test_a_new_version_takes_the_next_number(client, office, owner):
     await upload(client, owner, office)
-    checked = await post(client, owner, office, "uploads/check", {"names": ["planta.PDF", "X.pdf"]})
+    checked = await post(client, owner, office, "uploads/check", {"names": ["Planta.PDF", "X.pdf"]})
     (match,) = checked.json()["matches"]
     assert {k: match[k] for k in match if k != "key"} == {
-        "name": "planta.PDF",
+        "name": "Planta.PDF",
         "document": "Planta.pdf",
         "current": "Planta.pdf",
         "current_version": 1,
@@ -135,6 +135,16 @@ async def test_a_new_version_takes_the_next_number(client, office, owner):
         2,
         ["Planta.pdf"],
     )
+
+
+async def test_names_compare_exactly_but_for_how_an_accent_is_written(client, office, owner):
+    await upload(client, owner, office, "Térreo A.pdf")
+    asked = ["Térreo-A.pdf", "térreo A.pdf", "Te\u0301rreo A.pdf"]
+    checked = await post(client, owner, office, "uploads/check", {"names": asked})
+    assert [m["name"] for m in checked.json()["matches"]] == asked[2:]
+    await upload(client, owner, office, "Térreo-A.pdf")  # a file of its own, its name kept
+    ((_folder, found),) = names(await groups(client))
+    assert sorted(found) == ["Térreo A.pdf", "Térreo-A.pdf"]
 
 
 async def test_a_version_of_another_type_is_refused(client, office, owner):

@@ -15,6 +15,7 @@ reported (a tab closed at the wrong moment).
 from __future__ import annotations
 
 import logging
+import unicodedata
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
@@ -46,9 +47,11 @@ def split(name: str) -> tuple[str, str, int]:
     return named.base, named.extension[1:].lower(), named.version
 
 
-def _key(name: str, extension: str) -> str:
-    """What the names of one document share (A25): case and separators don't count."""
-    return versions.Name(name, f".{extension}" if extension else "", None).key
+def _key(name: str, extension: str) -> tuple[str, str]:
+    """Names compare exactly here (plan section 15), unlike in Drive (A25). Only the
+    two ways of writing an accent, which look the same, count as one: a Mac's file
+    names have the other one."""
+    return unicodedata.normalize("NFC", name), extension
 
 
 async def files_in(db: AsyncSession, stage_id, section_id) -> list[File]:
