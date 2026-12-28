@@ -64,7 +64,7 @@ from backend.proposals.content import ProposalContent
 from backend.security import keys
 from backend.storage.models import StorageConnection
 from backend.storage.objects import MAX_FILE_SIZE
-from backend.tenancy.models import Feature, FileStore, Locale
+from backend.tenancy.models import Feature, FileStore, Locale, Tenant
 from backend.tenancy.resolve import CurrentTenant, current_tenant
 from backend.web import attempts
 from backend.web.access import changeable
@@ -384,9 +384,12 @@ def _unlocked(request: Request, project: Project) -> bool:
 
 async def _offline(db: AsyncSession) -> bool:
     """The office disconnected its Drive: every page is offline, link previews
-    included (plan section 9)."""
+    included (plan section 9). Not one on Unio's bucket (A50), which needs no Drive."""
     connection = await db.scalar(select(StorageConnection))
-    return connection is not None and connection.disconnected
+    if connection is None or not connection.disconnected:
+        return False
+    store = await db.scalar(select(Tenant.file_store).where(Tenant.id == connection.tenant_id))
+    return store is not FileStore.BUCKET
 
 
 async def _readable(

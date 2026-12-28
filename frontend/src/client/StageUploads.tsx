@@ -35,7 +35,9 @@ export const UPLOAD_MAX_MB = 100; // on Drive
 
 /** The largest file this office may send, in MB: more on Unio's own storage (A50). */
 export const maxMb = (staff: Staff) => staff.upload_max_mb ?? UPLOAD_MAX_MB;
-const maxBytes = (staff: Staff) => maxMb(staff) * 1024 * 1024; // the server checks it too
+// The server's own limits: 500 million bytes there, 100 MiB on Drive.
+const maxBytes = (staff: Staff) =>
+  staff.upload_max_mb ? staff.upload_max_mb * 1_000_000 : UPLOAD_MAX_MB * 1024 * 1024;
 
 // Waits before trying again after a break: about half a minute in all.
 const RETRY_WAITS = [1000, 2000, 4000, 8000, 16000];
@@ -155,6 +157,12 @@ export async function sendFile(
 
 const message = (failure: unknown, max: number) => errorMessage(failure, { max });
 
+// New versions whose upload broke, by the file on this computer: sent again, the
+// server goes on with the version it had numbered (A50). Gone with the page.
+const broken = new Map<string, string>();
+const sameFile = (staff: Staff, file: File) =>
+  [staff.project_id, file.name, file.size, file.lastModified].join("/");
+
 /** Opens the upload and sends the file. `versionOf`: a file's key, to save this
  *  one as the next version of its document, in its folder; else `section`, the
  *  stage's section it goes into (none: the stage's own folder). */
@@ -168,6 +176,9 @@ export async function uploadFile(
 ): Promise<void> {
   if (file.size > maxBytes(staff)) throw new ApiError("file_too_large");
   const path = { project_id: staff.project_id, position };
+  const id = sameFile(staff, file);
+  const again = versionOf && broken.get(id);
+  broken.delete(id); // another at once is an upload of its own
   const opened = await call(
     api.POST("/api/projects/{project_id}/stages/{position}/uploads", {
       params: { path },
@@ -176,20 +187,22 @@ export async function uploadFile(
         name: file.name,
         size: file.size,
         mime_type: file.type,
+        ...(again ? { again } : {}),
         ...(versionOf ? { version_of: versionOf } : section ? { folder: section } : {}),
       },
     }),
   );
-  await sendFile(opened.upload_url, file, onProgress).catch((broke) =>
-    broke instanceof UploadBroke
+  await sendFile(opened.upload_url, file, onProgress).catch((broke) => {
+    if (versionOf && opened.upload) broken.set(id, opened.upload);
+    return broke instanceof UploadBroke
       ? call(
           api.POST("/api/projects/{project_id}/stages/{position}/uploads/failed", {
             params: { path },
             body: { name: file.name, size: file.size, status: broke.status, detail: broke.detail },
           }),
         ) // always an error: "upload_failed", with the support code
-      : Promise.reject(broke),
-  );
+      : Promise.reject(broke);
+  });
   if (opened.upload) await reportDone(path, opened.upload);
 }
 

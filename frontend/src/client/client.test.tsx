@@ -1864,6 +1864,31 @@ describe("edit mode", () => {
       await waitFor(() => expect(listed()).toBe(2));
     });
 
+    it("says when a new version is the same file again, after its upload broke", async () => {
+      let opened = 0;
+      const { sent } = asEditor({
+        "POST /api/projects/p-1/stages/2/uploads/check": () => ({ body: { matches: [MATCH] } }),
+        "POST /api/projects/p-1/stages/2/uploads": () => ({
+          body: { upload_url: "https://upload.example/s1", upload: `u${(opened += 1)}` },
+        }),
+        "POST /api/projects/p-1/stages/2/uploads/failed": () => ({ status: 503, body: { error: "upload_failed" } }),
+        "POST /api/projects/p-1/stages/2/uploads/done": () => ({ status: 204 }),
+      });
+      await startEditing();
+      const stage = screen.getByRole("region", { name: "Levantamento" });
+      const file = new File(["%PDF"], MATCH.name, { type: "application/pdf" });
+      const opens = () => sent.filter((r) => r.path.endsWith("/uploads")).map((r) => (r.body as { again?: string }).again);
+      for (const answer of [400, 200, 200]) {
+        FakeXhr.answer = answer;
+        const before = opens().length;
+        await userEvent.upload(await within(stage).findByLabelText("Enviar arquivos para a etapa"), file);
+        await userEvent.click(await screen.findByRole("button", { name: /Sim, enviar/ }));
+        await waitFor(() => expect(opens()).toHaveLength(before + 1));
+        await waitFor(() => expect(sent.at(-1)!.path).not.toMatch(/uploads$/));
+      }
+      expect(opens()).toEqual([undefined, "u1", undefined]); // once it is in, nothing to go on with
+    });
+
     it("keeps a card's open list of versions when the page lists again, though its key is new", async () => {
       // Every listing encrypts the keys afresh: a card keyed by one would be made anew.
       let listed = 0;

@@ -79,18 +79,12 @@ async def start(
             raise ApiError(409, ErrorCode.PROJECT_CHANGED)  # the page is out of date
         if extension != file.extension:
             raise ApiError(422, ErrorCode.VERSION_TYPE_MISMATCH)
-        place = (project.tenant_id, project.id)
-        try:
-            await uploads.settle_last(db, await files_bucket(request.app), file)
-        except StorageError as error:
-            log.error(
-                "uploads: checking the last version failed for %s/%s: %s %s",
-                *place,
-                error.problem,
-                error.detail,
-            )
-            raise ApiError(503, ErrorCode.FILES_UNAVAILABLE) from None
-        version = await uploads.begin_version(db, file, body.size, kind, user_id)
+        again = _upload_id(request, project, body.again) if body.again else None
+        if again is not None:
+            # It may have arrived whole, unreported: its key is taken, so it is
+            # finished, and this one is a version of its own.
+            await _finish(request, db, project, again)
+        version = await uploads.begin_version(db, file, body.size, kind, user_id, again)
     else:
         section_id = await _place(db, stage, body.folder)
         version = await uploads.begin_file(db, stage, section_id, name, body.size, kind, user_id)
@@ -124,15 +118,20 @@ async def _file_named_by(request: Request, db: AsyncSession, project: Project, k
     return found[0]
 
 
-async def finish(request: Request, db: AsyncSession, project: Project, key: str) -> None:
+def _upload_id(request: Request, project: Project, key: str) -> uuid.UUID:
     try:
-        version_id = uuid.UUID(read_key(request, project, key).get("u", ""))
+        return uuid.UUID(read_key(request, project, key).get("u", ""))
     except ValueError:
         raise ApiError(404, ErrorCode.FILE_NOT_FOUND) from None
+
+
+async def _finish(
+    request: Request, db: AsyncSession, project: Project, version_id: uuid.UUID
+) -> bool:
     tenant_id, project_id = project.tenant_id, project.id
     try:
         bucket = await files_bucket(request.app)
-        done = await uploads.finish(db, bucket, project_id, version_id)
+        return await uploads.finish(db, bucket, project_id, version_id)
     except StorageError as error:
         log.error(
             "uploads: checking an upload failed for %s/%s: %s %s",
@@ -142,8 +141,12 @@ async def finish(request: Request, db: AsyncSession, project: Project, key: str)
             error.detail,
         )
         raise ApiError(503, ErrorCode.FILES_UNAVAILABLE) from None
-    if not done:
-        log.error("uploads: %s/%s: %s isn't all there", tenant_id, project_id, version_id)
+
+
+async def finish(request: Request, db: AsyncSession, project: Project, key: str) -> None:
+    version_id, place = _upload_id(request, project, key), (project.tenant_id, project.id)
+    if not await _finish(request, db, project, version_id):
+        log.error("uploads: %s/%s: %s isn't all there", *place, version_id)
         raise ApiError(409, ErrorCode.UPLOAD_FAILED)
 
 

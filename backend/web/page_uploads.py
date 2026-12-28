@@ -107,6 +107,9 @@ class UploadIn(BaseModel):
     # "Enviar nova versão": a file's key from the page; saved as the next version
     # of its document, in its folder.
     version_of: str | None = Field(default=None, max_length=2000)
+    # The same file again, after an upload of it that broke: that one's `upload`, so
+    # a version keeps the number it was given (A50). Unio's bucket only.
+    again: str | None = Field(default=None, max_length=2000)
     # A section of the stage, by its name; None: the stage's folder itself.
     folder: str | None = Field(default=None, max_length=255)
 
