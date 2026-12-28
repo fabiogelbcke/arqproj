@@ -729,8 +729,8 @@ async def refuse_if_switched(sessionmaker, slug: str) -> None:
         raise SystemExit(f"tenant {slug!r} no longer keeps its files in Drive: nothing to copy")
 
 
-async def run(slug: str, settings: Settings, copy: bool = False) -> str:
-    """The dry run's report; with `copy`, then the copy into the bucket and its
+async def run(slug: str, settings: Settings, copy: bool = False) -> None:
+    """Prints the dry run's report; with `copy`, then the copy into the bucket and its
     report. The bucket is written as the person running this (their application
     default credentials), never over a key already written."""
     if copy and not settings.files_bucket:
@@ -747,13 +747,12 @@ async def run(slug: str, settings: Settings, copy: bool = False) -> str:
             tenant_id, storage, tenant = await read_tenant(sessionmaker, slug, settings, google)
             plan = await plan_tenant(storage, tenant)
             settle_names(plan)
-            text = report(plan, slug, copying=store is not None)
-            if store is not None:
+            print(report(plan, slug, copying=store is not None), flush=True)
+            if store is not None:  # which may take long, or be cut short
                 copied = await copy_tenant(plan, storage, store, sessionmaker, tenant_id)
-                text = "\n".join([text, *copied.lines()])
+                print("\n".join(copied.lines()), flush=True)
     finally:
         await engine.dispose()
-    return text
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -765,7 +764,7 @@ def main(argv: list[str] | None = None) -> int:
         "--copy", action="store_true", help="copy into the bucket and write the tables"
     )
     args = parser.parse_args(argv)
-    print(asyncio.run(run(args.tenant, Settings(), copy=args.copy)))
+    asyncio.run(run(args.tenant, Settings(), copy=args.copy))
     return 0
 
 

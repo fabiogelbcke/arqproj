@@ -51,12 +51,19 @@ class Copied:
     # Versions no longer with their file in Drive, put away: for a person to look at.
     attention: list[str] = field(default_factory=list)
     unread: bool = False  # part of Drive couldn't be read
+    # Per project (or "Marca", "Portfólio"): copied, there already, failed, bytes.
+    places: dict[str, list[int]] = field(default_factory=dict)
 
     def lines(self) -> list[str]:
         lines = [
             "",
             f"Copiadas agora: {self.copied} versões, {self.bytes / 1_000_000:.1f} MB.",
             f"Já copiadas antes: {self.already} versões.",
+        ]
+        lines += [
+            f"  {place}: {copied} copiadas, {already} já copiadas, {failed} com falha, "
+            f"{size / 1_000_000:.1f} MB"
+            for place, (copied, already, failed, size) in self.places.items()
         ]
         if self.changed:
             lines.append(
@@ -99,8 +106,12 @@ async def copy_tenant(
     for planned in plan.files:
         label = f"{planned.where}: {planned.shown}"
         row = written.get(id(planned))
+        place = plan.projects.get(planned.project_id) or planned.where
+        counts = done.places.setdefault(place, [0, 0, 0, 0])
         if row is None:
+            counts[2] += len(planned.versions)
             continue  # reported as it failed
+        before = (done.copied, done.already, len(done.failed), done.bytes)
         pending = list(row.pending)
         for version_id, size, item in row.ready:
             try:
@@ -119,6 +130,8 @@ async def copy_tenant(
                 done.bytes += item.size or 0
             else:
                 done.failed.append(f"{label} ({item.name})")
+        after = (done.copied, done.already, len(done.failed), done.bytes)
+        done.places[place] = [c + a - b for c, a, b in zip(counts, after, before, strict=True)]
     files = {planned: row.file_id for planned, row in written.items()}
     await _write_pairs(plan, files, sessionmaker, tenant_id, done)
     return done

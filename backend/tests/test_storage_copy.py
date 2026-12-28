@@ -143,6 +143,8 @@ async def test_every_version_is_copied_checked_and_ready(db_session, store, jard
     d = drive()
     done = await copy(db_session, store, d, jardim)
     assert (done.copied, done.already, done.failed) == (5, 0, [])
+    assert list(done.places) == ["Casa Jardim"]
+    assert done.places["Casa Jardim"] == [5, 0, 0, done.bytes]
     versions = await rows(db_session, FileVersion, tenant)
     assert len(versions) == 5
     for version in versions:
