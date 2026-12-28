@@ -85,6 +85,7 @@ class Office:
 
 @pytest.fixture
 async def office(app, client, db_session, owner):
+    _visitors_are_not_staff(client)
     tenant = await tenant_id(db_session, "alinea")
     await db_session.execute(
         update(Tenant).where(Tenant.id == tenant).values(file_store=FileStore.BUCKET)
@@ -101,6 +102,23 @@ async def office(app, client, db_session, owner):
         )
     )
     return Office(app, db_session, tenant, project, stages)
+
+
+def _visitors_are_not_staff(client) -> None:
+    """`owner` signed this browser in. A request without the owner's headers is a
+    visitor's here, so it goes without the session."""
+    send = client.request
+
+    async def request(method, url, **options):
+        if options.get("headers") != ALINEA:
+            return await send(method, url, **options)
+        session, client.cookies = client.cookies, {}
+        try:
+            return await send(method, url, **options)
+        finally:
+            client.cookies = session
+
+    client.request = request
 
 
 async def groups(client, stage=0, headers=ALINEA):
@@ -123,12 +141,12 @@ async def visitor(app):
         yield other
 
 
-async def test_the_page_lists_the_tables_not_the_drive_folder(client, office, files):
+async def test_the_page_lists_the_tables_not_the_drive_folder(client, office, owner, files):
     await office.version(await office.file("Planta"))
     plans = await office.section("Plantas", position=2)
     await office.section("Fotos", position=1)
     await office.version(await office.file("Corte", "dwg", section=plans), kind="image/vnd.dwg")
-    found = await groups(client)
+    found = await groups(client, headers=owner)
     # The Drive folder (the `files` fixture) has other files: none of them shows.
     assert names(found) == [
         (None, ["Planta.pdf"]),
@@ -138,9 +156,9 @@ async def test_the_page_lists_the_tables_not_the_drive_folder(client, office, fi
     assert [f["kind"] for g in found for f in g["files"]] == ["pdf", "other"]
 
 
-async def test_clients_never_see_an_empty_section(client, visitor, office):
+async def test_clients_never_see_an_empty_section(client, visitor, office, owner):
     await office.section("Fotos")
-    assert names(await groups(client)) == [("Fotos", [])]
+    assert names(await groups(client, headers=owner)) == [("Fotos", [])]
     assert await groups(visitor) == []
 
 
@@ -286,19 +304,20 @@ async def test_the_bucket_failing_shows_a_page_with_the_code(client, office, mon
 
 async def test_what_works_only_in_drive_is_refused(client, office, owner, files):
     """Nothing may reach the folder the office has left."""
-    version = await office.version(await office.file("Planta"))
+    await office.version(await office.file("Planta"))
     row = (await client.get("/api/pages/casa-jardim", headers=owner)).json()["staff"]["row_version"]
-    key = (await groups(client))[0]["files"][0]["key"]
     before = sorted(files.rglob("*"))
-    for path, body in (
-        (f"/api/pages/casa-jardim/files/{key}/hide", {}),
-        (f"/api/pages/casa-jardim/files/{key}/rename", {"name": "Outra"}),
-        (f"/api/pages/casa-jardim/files/{key}/move", {"row_version": row, "position": 2}),
-    ):
-        response = await client.post(path, json=body, headers=owner)
-        assert (response.status_code, response.json()["error"]) == (503, "files_moving"), path
+    body = {
+        "row_version": row,
+        "title": "Sala",
+        "before": {"name": "a.jpg", "size": 3, "mime_type": "image/jpeg"},
+        "after": {"name": "b.jpg", "size": 3, "mime_type": "image/jpeg"},
+    }
+    response = await client.post(
+        f"/api/projects/{office.project}/stages/1/comparisons", json=body, headers=owner
+    )
+    assert (response.status_code, response.json()["error"]) == (503, "files_moving")
     assert sorted(files.rglob("*")) == before
-    assert version.ready_at is not None
 
 
 async def test_the_background_scan_never_reads_the_old_folder(app, client, db_session, owner):

@@ -1,9 +1,9 @@
 """What a project page shows for a tenant on the bucket (A50), read from the file
 tables: on Drive the folder listing is the source, here the rows are.
 
-Shown: files in a stage, neither archived nor hidden, in no hidden section, with
-at least one ready version. Hidden files stay off the page for staff too, as on
-Drive, until the page can mark them (plan section 15, "Hidden and archived").
+Shown: files in a stage, not archived, in no hidden section, with at least one
+ready version. One hidden from the client ("Ocultar do cliente") is shown to staff
+only (`staff=True`), marked (plan section 15, "Hidden and archived").
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.files.models import File, FileComparison, FilePurpose, FileSection, FileVersion
@@ -62,19 +62,19 @@ def identity(version: FileVersion) -> str:
     return version.drive_id or str(version.id)
 
 
-def _shown():
+def _shown(staff: bool = False):
     """The rule for one file, joined (outer) to its section."""
     return and_(
         File.purpose == FilePurpose.PROJECT,
         File.archived_at.is_(None),
-        File.hidden_at.is_(None),
+        true() if staff else File.hidden_at.is_(None),
         or_(File.section_id.is_(None), FileSection.hidden_at.is_(None)),
         FileVersion.ready_at.is_not(None),
     )
 
 
 async def stage_files(
-    db: AsyncSession, project_id: uuid.UUID, stage_ids: list[uuid.UUID]
+    db: AsyncSession, project_id: uuid.UUID, stage_ids: list[uuid.UUID], staff: bool = False
 ) -> dict[uuid.UUID, list[ShownGroup]]:
     """Each stage's groups: its own files first, if any, then every section not
     hidden, in order, empty ones too (the caller drops those for clients)."""
@@ -83,7 +83,7 @@ async def stage_files(
             select(File, FileVersion)
             .join(FileVersion, FileVersion.file_id == File.id)
             .outerjoin(FileSection, FileSection.id == File.section_id)
-            .where(File.project_id == project_id, _shown())
+            .where(File.project_id == project_id, _shown(staff))
             .order_by(File.id, FileVersion.number.desc())
         )
     ).all()
@@ -127,14 +127,14 @@ async def stage_files(
 
 
 async def current_version(
-    db: AsyncSession, project_id: uuid.UUID, file_id: uuid.UUID
+    db: AsyncSession, project_id: uuid.UUID, file_id: uuid.UUID, staff: bool = False
 ) -> FileVersion | None:
     """A file's current version, if the project's page shows it now."""
     return await db.scalar(
         select(FileVersion)
         .join(File, File.id == FileVersion.file_id)
         .outerjoin(FileSection, FileSection.id == File.section_id)
-        .where(File.project_id == project_id, File.id == file_id, _shown())
+        .where(File.project_id == project_id, File.id == file_id, _shown(staff))
         .order_by(FileVersion.number.desc())
         .limit(1)
     )
@@ -154,7 +154,7 @@ async def shown_places(db: AsyncSession, project_id: uuid.UUID) -> dict[str, int
 
 
 async def shown_version(
-    db: AsyncSession, project_id: uuid.UUID, version_id: uuid.UUID
+    db: AsyncSession, project_id: uuid.UUID, version_id: uuid.UUID, staff: bool = False
 ) -> tuple[File, FileVersion] | None:
     """One version, if the project's page shows it now."""
     row = (
@@ -162,7 +162,7 @@ async def shown_version(
             select(File, FileVersion)
             .join(FileVersion, FileVersion.file_id == File.id)
             .outerjoin(FileSection, FileSection.id == File.section_id)
-            .where(File.project_id == project_id, FileVersion.id == version_id, _shown())
+            .where(File.project_id == project_id, FileVersion.id == version_id, _shown(staff))
         )
     ).first()
     return (row[0], row[1]) if row else None

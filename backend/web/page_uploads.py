@@ -70,7 +70,7 @@ from backend.storage.base import StorageError
 from backend.storage.google_connect import ConnectError
 from backend.tenancy.models import FileStore
 from backend.tenancy.resolve import CurrentTenant, current_tenant
-from backend.web import bucket_uploads
+from backend.web import bucket_changes, bucket_uploads
 from backend.web.access import changeable, changeable_project
 from backend.web.auth import CurrentStaff, require_csrf
 from backend.web.errors import ApiError, ErrorCode, documented
@@ -730,6 +730,10 @@ async def hide_file(
     name, which the page doesn't show: every version of its document, so the
     client doesn't see the one before instead; and only if the app may move all
     of them, checked before any is moved (as a comparison is hidden)."""
+    if tenant.file_store is FileStore.BUCKET:
+        await bucket_changes.hide(request, db, project, key)
+        capture(request, AnalyticsEvent.FILE_HIDDEN)
+        return Response(status_code=204)
     reader, item, found = await _item_at(request, db, project, key)
     try:
         documents = await _documents(reader, found["f"])
@@ -784,6 +788,10 @@ async def rename_file(
     (A25); only if the app may rename all of them, checked before any is (as a
     file is hidden). The file keeps its identity, so its comments, updates and
     share links follow it."""
+    if tenant.file_store is FileStore.BUCKET:
+        count = await bucket_changes.rename(request, db, project, key, body.name, _clean)
+        capture(request, AnalyticsEvent.FILE_RENAMED, {"versions": count})
+        return Response(status_code=204)
     reader, item, found = await _item_at(request, db, project, key)
     try:
         documents = await _documents(reader, found["f"])
@@ -858,6 +866,12 @@ async def move_file(
     """Into a stage's folder, at its top or into one of its sections (the same
     stage's too). The file keeps its identity, so it is not "new" again and sends
     no email (A10)."""
+    if tenant.file_store is FileStore.BUCKET:
+        await bucket_changes.move(
+            request, db, project, key, body.position, body.row_version, body.folder
+        )
+        capture(request, AnalyticsEvent.FILE_MOVED)
+        return Response(status_code=204)
     if project.row_version != body.row_version:
         raise ApiError(409, ErrorCode.PROJECT_CHANGED)  # that position may be another stage now
     stage = await db.scalar(

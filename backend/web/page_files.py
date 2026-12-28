@@ -120,6 +120,8 @@ class FileOut(BaseModel):
     # Another file of its folder claims the same version: shown on its own, and
     # staff are asked to rename one.
     clash: bool = False
+    # Staff only: hidden from the client ("Ocultar do cliente", A50).
+    hidden: bool = False
     older: list[FileOut] = []  # "Versões anteriores", newest first, by Drive's names
     # A before-and-after comparison (A46): this card is its "before" side, named
     # by the comparison's title ("Cozinha"), with the "after" side here.
@@ -526,6 +528,7 @@ def _bucket_card(
 
     current = shown.current
     card = one(current, shown.name)
+    card.hidden = shown.file.hidden_at is not None
     if current.number >= 2:  # a first version is never numbered (A25)
         card.version = current.number
         card.updated = current.created_at > now - timedelta(days=versions.UPDATED_DAYS)
@@ -552,6 +555,7 @@ def _bucket_entry(request: Request, project: Project, entry, now: datetime) -> F
     card.name = entry.comparison.title
     card.modified_at = max(card.modified_at, after.modified_at)
     card.updated = card.updated or after.updated
+    card.hidden = card.hidden or after.hidden
     return card
 
 
@@ -565,7 +569,7 @@ async def _bucket_page(
             .order_by(ProjectStage.position)
         )
     )
-    found = await listing.stage_files(db, project.id, stage_ids)
+    found = await listing.stage_files(db, project.id, stage_ids, staff is not None)
     now = datetime.now(UTC)
     visible: dict = {}
     stages = []
@@ -594,7 +598,8 @@ async def _bucket_page(
                         else:
                             number = version.number if side.current.number >= 2 else None
                             about = (position, side.name, number, None)
-                        visible[identity] = about
+                        if side.file.hidden_at is None:  # "Atualizações" is the client's
+                            visible[identity] = about
                 card = _bucket_entry(request, project, entry, now)
                 card.comments = [comment_out(c, staff) for c in talk.of_items(said)]
                 cards.append(card)
@@ -619,7 +624,7 @@ async def _bucket_file(
         version_id = uuid.UUID(read_key(request, project, key).get("b", ""))
     except ValueError:  # a key from before the switch: the page lists again
         raise ApiError(404, ErrorCode.FILE_NOT_FOUND) from None
-    found = await listing.shown_version(db, project.id, version_id)
+    found = await listing.shown_version(db, project.id, version_id, staff is not None)
     if found is None:
         raise ApiError(404, ErrorCode.FILE_NOT_FOUND)  # archived, hidden or removed since
     file, version = found
@@ -639,14 +644,16 @@ async def _bucket_file(
     return RedirectResponse(link, status_code=302, headers={**PAGE_HEADERS, **NO_STORE})
 
 
-async def _bucket_thumb(request: Request, db: AsyncSession, project: Project, key: str) -> Response:
+async def _bucket_thumb(
+    request: Request, db: AsyncSession, project: Project, key: str, staff: bool
+) -> Response:
     """Sends the browser to the version's small image, made now if nobody asked
     before; 404 for a file without one, which keeps its icon."""
     try:
         version_id = uuid.UUID(read_key(request, project, key).get("b", ""))
     except ValueError:
         raise ApiError(404, ErrorCode.FILE_NOT_FOUND) from None
-    found = await listing.shown_version(db, project.id, version_id)
+    found = await listing.shown_version(db, project.id, version_id, staff)
     if found is None:
         raise ApiError(404, ErrorCode.FILE_NOT_FOUND)
     version = found[1]
@@ -1093,7 +1100,7 @@ async def page_file_thumb(
     try:
         project = await _readable(db, slug, staff, request)
         if tenant.file_store is FileStore.BUCKET:
-            return await _bucket_thumb(request, db, project, key)
+            return await _bucket_thumb(request, db, project, key, staff is not None)
         storage, item = await _item(request, db, project, key)
         try:
             small = await storage.thumbnail(item, THUMB_SIZE)

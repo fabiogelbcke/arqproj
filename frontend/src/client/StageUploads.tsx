@@ -24,7 +24,7 @@ import { TextInput } from "../ui/TextInput";
 import { toast, toastError } from "../ui/Toast";
 import styles from "../ui/ui.module.css";
 import { useDismiss } from "../ui/useDismiss";
-import { fileSource, type Page } from "./format";
+import { fileSource, ownStorage, type Page } from "./format";
 import { fromComputer } from "./fileDrag";
 
 type Staff = NonNullable<Page["staff"]>;
@@ -468,7 +468,7 @@ export function StageDrop({
           <small>
             {section
               ? t("edit.dropNoteSection", { section, max: maxMb(staff) })
-              : t("edit.dropNote", { folder, max: maxMb(staff) })}
+              : t(ownStorage(staff) ? "edit.dropNoteOwn" : "edit.dropNote", { folder, max: maxMb(staff) })}
           </small>
         </div>
       )}
@@ -593,11 +593,24 @@ export function FileMenu({
       setBusy(false);
     }
   };
+  const own = ownStorage(page.staff!);
   const hide = () =>
     act(
       () => call(api.POST("/api/pages/{slug}/files/{key}/hide", { params: { path } })),
       // Every version goes (the server hides the whole document).
-      t(file.older.length ? "edit.fileHiddenVersions" : "edit.fileHidden", { name: file.name }),
+      t(own ? "edit.fileHiddenOwn" : file.older.length ? "edit.fileHiddenVersions" : "edit.fileHidden", {
+        name: file.name,
+      }),
+    );
+  const show = () =>
+    act(
+      () => call(api.POST("/api/pages/{slug}/files/{key}/show", { params: { path } })),
+      t("edit.fileShown", { name: file.name }),
+    );
+  const archive = () =>
+    act(
+      () => call(api.POST("/api/pages/{slug}/files/{key}/archive", { params: { path } })),
+      t("edit.fileArchived", { name: file.name }),
     );
   // "Definir como capa": the image, cropped to the cover's shape here, goes up as the
   // cover (a copy: the file stays where it is).
@@ -720,10 +733,22 @@ export function FileMenu({
             </button>
           )}
           <hr />
-          <button type="button" role="menuitem" disabled={busy} onClick={() => void hide()}>
-            {t("edit.hideFile")}
-            <small>{t("edit.hideFileNote")}</small>
-          </button>
+          {file.hidden ? (
+            <button type="button" role="menuitem" disabled={busy} onClick={() => void show()}>
+              {t("edit.showFile")}
+            </button>
+          ) : (
+            <button type="button" role="menuitem" disabled={busy} onClick={() => void hide()}>
+              {t("edit.hideFile")}
+              <small>{t(own ? "edit.hideFileNoteOwn" : "edit.hideFileNote")}</small>
+            </button>
+          )}
+          {own && (
+            <button type="button" role="menuitem" disabled={busy} onClick={() => void archive()}>
+              {t("edit.archiveFile")}
+              <small>{t("edit.archiveFileNote")}</small>
+            </button>
+          )}
         </div>
       )}
       {open === "move" && (
@@ -951,6 +976,7 @@ export function SectionMenu({
         ),
       t("edit.sectionHidden", { name: section }),
     );
+  const own = ownStorage(staff);
   const others = sections.filter((other) => other !== section).map((other) => other.toLocaleLowerCase());
   return (
     // In the section's title, which folds the section on a click, and in the
@@ -979,7 +1005,7 @@ export function SectionMenu({
           </button>
           <button type="button" role="menuitem" onClick={() => setOpen("hide")}>
             {t("edit.hideSection")}
-            <small>{t("edit.hideSectionNote")}</small>
+            <small>{t(own ? "edit.hideSectionNoteOwn" : "edit.hideSectionNote")}</small>
           </button>
         </span>
       )}
@@ -999,8 +1025,12 @@ export function SectionMenu({
       {open === "hide" && (
         <ConfirmDialog
           title={t("edit.hideSectionAsk", { section })}
-          text={count ? t("edit.hideSectionMeans", { count, section }) : t("edit.hideSectionEmpty", { section })}
-          note={t("edit.hideSectionUndo")}
+          text={
+            count
+              ? t(own ? "edit.hideSectionMeansOwn" : "edit.hideSectionMeans", { count, section })
+              : t(own ? "edit.hideSectionEmptyOwn" : "edit.hideSectionEmpty", { section })
+          }
+          note={own ? (count ? t("edit.hideSectionUndoOwn") : undefined) : t("edit.hideSectionUndo")}
           confirm={t("edit.hideSection")}
           busy={busy}
           onConfirm={() => void hide()}

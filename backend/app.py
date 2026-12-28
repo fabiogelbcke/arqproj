@@ -30,6 +30,7 @@ from backend.web import (
     admin,
     admin_settings,
     auth,
+    bucket_changes,
     covers,
     drive,
     email_confirmation,
@@ -299,6 +300,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(page_files.router)
     app.include_router(page_stages.router)
     app.include_router(page_uploads.router)
+    app.include_router(bucket_changes.router)
     app.include_router(page_comparisons.router)
     app.include_router(page_comments.router)
     app.include_router(unsubscribe.router)

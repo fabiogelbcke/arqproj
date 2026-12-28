@@ -74,7 +74,7 @@ async def start(
     stage = await stage_at(db, project, position, body.row_version)
     kind = body.mime_type if _TYPE.fullmatch(body.mime_type) else "application/octet-stream"
     if body.version_of is not None:
-        file = await _file_named_by(request, db, project, body.version_of)
+        file = await file_named_by(request, db, project, body.version_of)
         if file.stage_id != stage.id:
             raise ApiError(409, ErrorCode.PROJECT_CHANGED)  # the page is out of date
         if extension != file.extension:
@@ -107,12 +107,12 @@ async def start(
     return url, _new_key(request, project, {"u": str(version_id)})
 
 
-async def _file_named_by(request: Request, db: AsyncSession, project: Project, key: str) -> File:
+async def file_named_by(request: Request, db: AsyncSession, project: Project, key: str) -> File:
     try:
         version_id = uuid.UUID(read_key(request, project, key).get("b", ""))
     except ValueError:  # a key from before the switch
         raise ApiError(404, ErrorCode.FILE_NOT_FOUND) from None
-    found = await listing.shown_version(db, project.id, version_id)
+    found = await listing.shown_version(db, project.id, version_id, staff=True)
     if found is None:
         raise ApiError(404, ErrorCode.FILE_NOT_FOUND)
     return found[0]
@@ -163,7 +163,7 @@ async def matches(
         except ApiError:
             continue  # refused when sent, with its reason
         file = uploads.same_name(files, saved)
-        shown = file and await listing.current_version(db, project.id, file.id)
+        shown = file and await listing.current_version(db, project.id, file.id, staff=True)
         if not shown:
             continue
         number = await uploads.next_number(db, file.id)

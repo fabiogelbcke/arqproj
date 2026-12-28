@@ -73,7 +73,7 @@ def same_name(files: list[File], name: str) -> File | None:
     return next((f for f in files if _key(f.name, f.extension) == _key(base, extension)), None)
 
 
-def _free_name(files: list[File], name: str, extension: str) -> str:
+def free_name(files: list[File], name: str, extension: str) -> str:
     taken = {_key(f.name, f.extension) for f in files}
     free, n = name, 2
     while _key(free, extension) in taken:
@@ -207,7 +207,7 @@ async def finish(db: AsyncSession, bucket, project_id: uuid.UUID, version_id: uu
         .limit(1)
     )
     if earlier is None:  # a new file: shown from now on, under a name that is free
-        file.name = _free_name(
+        file.name = free_name(
             await files_in(db, file.stage_id, file.section_id), file.name, file.extension
         )
         file.archived_at = None

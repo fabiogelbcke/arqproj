@@ -604,6 +604,7 @@ describe("cardIds", () => {
     modified_at: "2026-10-10T12:00:00Z",
     updated: false,
     clash: false,
+    hidden: false,
     older: [],
     ...extra,
   });
@@ -2097,6 +2098,78 @@ describe("edit mode", () => {
       await userEvent.click(screen.getByRole("menuitem", { name: /Ocultar do cliente/ }));
       expect(await screen.findByText(/não aparece mais para o cliente/)).toBeInTheDocument();
       expect(sent.some((r) => r.method === "POST" && r.path.endsWith("/k1/hide"))).toBe(true);
+    });
+
+    describe("an office whose files are in Unio's own storage (A50)", () => {
+      const FILE = { key: "k1", name: "Planta.pdf", kind: "pdf", size: 10, modified_at: "2026-10-10T12:00:00Z", older: [] };
+      const own = (extra: Parameters<typeof asEditor>[0] = {}, hidden = false) =>
+        asEditor({
+          "GET /api/pages/casa-jardim": () => ({
+            body: { ...PAGE, staff: { project_id: "p-1", status: "active", row_version: 4, upload_max_mb: 500 } },
+          }),
+          "GET /api/pages/casa-jardim/files": () => ({
+            body: { stages: [{ position: 2, groups: [{ folder: null, files: [{ ...FILE, hidden }] }] }] },
+          }),
+          "POST /api/projects/p-1/stages/2/uploads": () => ({ body: { upload_url: "https://upload.example/s1" } }),
+          ...extra,
+        });
+      const menu = async (item: RegExp) => {
+        await userEvent.click(await screen.findByRole("button", { name: "Ações para Planta.pdf" }));
+        await userEvent.click(screen.getByRole("menuitem", { name: item }));
+      };
+
+      it("says its own limit, and nothing of Drive", async () => {
+        own();
+        await startEditing();
+        const stage = screen.getByRole("region", { name: "Levantamento" });
+        // 101 MB: too large for Drive, not here.
+        const large = new File(["%PDF"], "Maquete.pdf", { type: "application/pdf" });
+        Object.defineProperty(large, "size", { value: 101 * 1024 * 1024 });
+        await userEvent.upload(await within(stage).findByLabelText("Enviar arquivos para a etapa"), large);
+        await waitFor(() => expect(FakeXhr.sent).toHaveLength(1));
+        await userEvent.click(await within(stage).findByRole("button", { name: "Ações para Planta.pdf" }));
+        expect(within(stage).queryByText(/Drive|_arquivados/)).toBeNull();
+      });
+
+      it("marks a file hidden from the client, and shows it again", async () => {
+        const { sent } = own({ "POST /api/pages/casa-jardim/files/k1/show": () => ({ status: 204 }) }, true);
+        await startEditing();
+        expect(await screen.findByText("Oculto do cliente")).toBeInTheDocument();
+        await menu(/Mostrar ao cliente/);
+        expect(await screen.findByText("“Planta.pdf” voltou a aparecer para o cliente.")).toBeInTheDocument();
+        expect(sent.some((r) => r.path.endsWith("/k1/show"))).toBe(true);
+      });
+
+      it("archives a file from its menu", async () => {
+        const { sent } = own({ "POST /api/pages/casa-jardim/files/k1/archive": () => ({ status: 204 }) });
+        await startEditing();
+        await menu(/^Arquivar/);
+        expect(await screen.findByText(/“Planta.pdf” foi arquivado/)).toBeInTheDocument();
+        expect(sent.some((r) => r.path.endsWith("/k1/archive"))).toBe(true);
+      });
+
+      it("lists the archived files and restores one", async () => {
+        const { sent } = own({
+          "GET /api/pages/casa-jardim/archived": () => ({
+            body: { files: [{ id: "f1", name: "Corte.pdf", position: 2, archived_at: "2026-10-12T12:00:00Z" }] },
+          }),
+          "POST /api/pages/casa-jardim/archived/f1/restore": () => ({ status: 204 }),
+        });
+        await startEditing();
+        await userEvent.click(await screen.findByRole("button", { name: "Arquivos arquivados" }));
+        const dialog = await screen.findByRole("dialog", { name: "Arquivos arquivados" });
+        await userEvent.click(await within(dialog).findByRole("button", { name: "Restaurar Corte.pdf" }));
+        expect(await within(dialog).findByText("Nenhum arquivo arquivado.")).toBeInTheDocument();
+        expect(sent.some((r) => r.path.endsWith("/archived/f1/restore"))).toBe(true);
+      });
+    });
+
+    it("offers none of it to an office on Drive", async () => {
+      asEditor();
+      await startEditing();
+      await userEvent.click(await screen.findByRole("button", { name: "Ações para Planta.pdf" }));
+      expect(screen.queryByRole("menuitem", { name: /^Arquivar/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Arquivos arquivados" })).toBeNull();
     });
 
     it("says every version of a document was hidden, as the server hides them all", async () => {
