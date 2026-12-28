@@ -32,7 +32,8 @@ from backend.comments import alerts
 from backend.comments.models import Author, Comment
 from backend.db.isolation import scope_to_tenant
 from backend.documents.versions import shown_name
-from backend.files.uploads import finish_unreported
+from backend.files.models import File, FileVersion
+from backend.files.uploads import finish_unreported, unreported
 from backend.notifications import digest, notices, reminders, whatsapp_updates
 from backend.notifications.email import EmailSender
 from backend.notifications.events import CLIENT_VISIBLE, record
@@ -277,6 +278,12 @@ async def _scan_office(
         untold = select(Comment.project_id).where(
             Comment.author == Author.CLIENT, Comment.staff_notified_at.is_(None)
         )
+        # And, on the bucket (A50), uploads to finish: a proposal takes files too.
+        arrived = (
+            select(File.project_id)
+            .join(FileVersion, FileVersion.file_id == File.id)
+            .where(File.project_id.is_not(None), *unreported())
+        )
         project_ids = list(
             await db.scalars(
                 select(Project.id).where(
@@ -284,7 +291,8 @@ async def _scan_office(
                     Project.status.in_(CLIENT_VISIBLE)
                     | Project.id.in_(waiting)
                     | Project.id.in_(loose)
-                    | Project.id.in_(untold),
+                    | Project.id.in_(untold)
+                    | Project.id.in_(arrived),
                 )
             )
         )
