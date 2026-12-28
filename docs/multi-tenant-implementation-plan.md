@@ -1957,7 +1957,8 @@ Built in parts (28 Dec 2026), each behind `file_store`:
 Still refused for an office on the bucket, each a change of its own before the
 first switch: before-and-after pairs (making, editing, hiding, moving), creating
 projects and stages, comments on files, share links, covers, logo and portfolio in
-the bucket, and the operator dashboard's file counts.
+the bucket, and the operator dashboard's file counts. The example project shows
+what offices have today, so it gets hidden and archived files with the first switch.
 
 There is no double write. With two active offices, both working closely with the
 team, a short planned switch per office is simpler than keeping Drive and the bucket in
