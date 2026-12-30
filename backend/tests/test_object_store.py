@@ -48,6 +48,7 @@ class FakeBucket:
         self.calls: list[httpx2.Request] = []
         self.fail: dict[str, list[int]] = {}  # call kind -> statuses to answer first
         self.keep_short = 0  # how many pieces to keep only half of
+        self.unfinished = 0  # how many finishing requests to answer "not yet"
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
         self.calls.append(request)
@@ -99,6 +100,9 @@ class FakeBucket:
                 self.keep_short -= 1
                 total = "*"  # not all of it: no finishing
             session["data"] = data = data + arrived
+        if self.unfinished and total != "*" and int(total) == len(data):
+            self.unfinished -= 1
+            total = "*"
         if total == "*" or int(total) != len(data):
             headers = {"Range": f"bytes=0-{len(data) - 1}"} if data else {}
             return httpx2.Response(308, headers=headers)
@@ -419,6 +423,22 @@ async def test_a_piece_that_fails_is_tried_again_from_what_arrived(store, bucket
     assert stored.md5_matches and await read_all(store, KEY) == data
     asked = [c for c in bucket.calls if c.headers.get("Content-Range", "").startswith("bytes */")]
     assert asked  # it asked the session how much it held before sending again
+
+
+@pytest.mark.parametrize("data", [b"", b"x" * 8])
+async def test_an_upload_held_whole_but_not_finished_waits_then_gives_up(
+    store, bucket, monkeypatch, data
+):
+    """Everything arrived and Cloud Storage still says "not yet": asked again a few
+    times, never forever."""
+    monkeypatch.setattr(objects, "CHUNK_SIZE", 4)
+    bucket.unfinished = 1
+    assert (await store.put(KEY, as_chunks(data), "text/plain")).size == len(data)
+    bucket.objects.clear()
+    bucket.unfinished = 50
+    with pytest.raises(StorageError):
+        await store.put(KEY, as_chunks(data), "text/plain")
+    assert bucket.unfinished > 40 and not bucket.objects
 
 
 async def test_a_piece_that_keeps_failing_cancels_the_copy(store, bucket):
