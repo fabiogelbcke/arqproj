@@ -153,6 +153,28 @@ async def test_two_files_of_one_name_keep_both_the_second_renamed(plan):
     assert line in report(plan, "alinea")
 
 
+async def test_files_claiming_one_version_are_listed_to_fix_before_the_switch():
+    d = drive()
+    for item_id, name, folder in (
+        ("c1", "Corte.pdf", "renders"),
+        ("c2", "Corte v2.pdf", "renders"),
+        ("c3", "corte-v2.pdf", "renders"),
+        ("h1", "Forro.pdf", "arq"),  # archived: nobody misses their history
+        ("h2", "Forro.pdf", "arq"),
+    ):
+        d.add_file(item_id, name, folder, b"c", PDF)
+    found = await plan_tenant(d, jardim_source())
+    settle_names(found)
+    place = "Casa Jardim / Estudo preliminar"
+    assert sorted(found.clashes) == [
+        (place, ["Memorial.pdf", "Memorial.pdf"]),
+        (f"{place} / Renders", ["Corte v2.pdf", "Corte.pdf", "corte-v2.pdf"]),
+    ]
+    for name in ("Corte.pdf", "Corte v2.pdf", "corte-v2.pdf"):  # each a file of its own
+        assert [v.number for v in named(found, name).versions] == [1]
+    assert f"  {place} / Renders: Corte v2.pdf, Corte.pdf, corte-v2.pdf" in report(found, "alinea")
+
+
 async def test_a_before_and_after_pair_keeps_its_title_and_labels(plan):
     (pair,) = plan.pairs
     assert (pair.before.shown, pair.after.shown) == (

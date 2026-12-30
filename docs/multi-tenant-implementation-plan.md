@@ -1950,7 +1950,9 @@ the same result however often it runs. Per office:
    nobody, so restoring one later doesn't show it to the client. Old `_project`
    metadata files are not copied. Two files claiming
    the same version of a document, which the page shows apart today, stay two
-   files: the second gets " (2)" after its name and is listed in the report.
+   files, each with one version; of two with the same name the second gets " (2)".
+   The report lists them all, to be renamed in Drive before the switch: nothing
+   joins them into one history afterwards (30 Dec 2026).
 3. **Copy the bytes** not already in the bucket (matched by `drive_id`), streaming from
    Drive to the bucket without holding a whole file in memory. Nothing is converted
    (Fabio, 9 Dec 2026). No files are made straight in Drive (Fabio, 14 Dec 2026),

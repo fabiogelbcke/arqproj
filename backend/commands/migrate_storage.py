@@ -142,6 +142,9 @@ class Plan:
     # Where each project's files are, for the report: project id → name.
     projects: dict[uuid.UUID, str] = field(default_factory=dict)
     missing: list[str] = field(default_factory=list)  # a reference with no file found
+    # Shown files of one document that claim the same version, by place: each
+    # becomes a file of its own, which nothing joins again once the office switched.
+    clashes: list[tuple[str, list[str]]] = field(default_factory=list)
     # The stages read whole, subfolders included, and those that show nothing as
     # their folder is no longer in the project's: what an earlier run copied there
     # and Drive no longer has is put away. One not read whole is left as it was.
@@ -489,6 +492,12 @@ def _plan_documents(
         plan.files.append(file)
     if archived:
         return
+    clashing: dict[str, list[str]] = defaultdict(list)
+    for document in documents:
+        if document.clash:
+            clashing[document.named.key].append(document.current.name)
+    place = f"{where} / {section.name}" if section else where
+    plan.clashes += [(place, sorted(names)) for names in clashing.values()]
     for entry in comparisons.pair(documents, lambda item: item.mime_type in INLINE_IMAGES):
         if isinstance(entry, comparisons.Comparison):
             plan.pairs.append(
@@ -669,6 +678,13 @@ def report(plan: Plan, tenant: str, copying: bool = False) -> str:
         for row in renamed:
             new = row.shown if isinstance(row, PlannedFile) else f"seção {row.name}"
             lines.append(f"  {row.where}: {row.renamed_from} → {new}")
+    if plan.clashes:
+        lines += [
+            "",
+            "Mesma versão em mais de um arquivo (vão separados, sem histórico em comum;",
+            "renomeie no Drive e rode de novo antes da troca):",
+        ]
+        lines += [f"  {where}: {', '.join(names)}" for where, names in plan.clashes]
     if plan.skipped:
         lines += ["", "Não copiados:"]
         for skipped in plan.skipped:
