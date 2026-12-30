@@ -19,6 +19,9 @@ export const COVER_OUTPUT: Output = { type: "image/jpeg", long: 2400, upscale: f
 
 export async function loadImage(src: string): Promise<HTMLImageElement> {
   const image = new Image();
+  // A project image may come from Unio's bucket (A50): asked for this way, before
+  // its address is set, or the browser won't let the cropped canvas be saved.
+  image.crossOrigin = "anonymous";
   image.src = src;
   await image.decode();
   return image;

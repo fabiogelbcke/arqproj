@@ -33,14 +33,19 @@ CONTENT_SECURITY_POLICY = "; ".join(
         # a library update changes that rule, `make e2e` fails on the violation.
         "style-src 'self' 'sha256-38RhXrc7EdReTKsOm23ZPOCUgniTUUcjky8QOOrQx6o='",
         # blob: previews a photo chosen on this device before it is uploaded.
-        "img-src 'self' data: blob:",
+        # storage.googleapis.com: an image opened from Unio's bucket (A50); the
+        # policy is checked again after the app's redirect to its signed link.
+        "img-src 'self' data: blob: https://storage.googleapis.com",
         "font-src 'self'",
         # blob: a video chosen for the portfolio, opened to take its poster frame.
         "media-src 'self' blob:",
         # Uploads go from the browser straight to Google's upload session (A31).
         # Product analytics (A39): events to PostHog (US), and its settings from
         # its assets host. Only sending: its scripts come bundled in ours.
-        "connect-src 'self' https://www.googleapis.com https://us.i.posthog.com"
+        # storage.googleapis.com: a project's photo read by the page itself (added to
+        # the portfolio, shared from a phone) for an office on Unio's bucket (A50).
+        "connect-src 'self' https://www.googleapis.com https://storage.googleapis.com"
+        " https://us.i.posthog.com"
         " https://us-assets.i.posthog.com",
         "object-src 'none'",
         "base-uri 'self'",

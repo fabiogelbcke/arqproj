@@ -48,7 +48,7 @@ from backend.storage.base import StorageError
 from backend.storage.google_connect import ConnectError
 from backend.storage.models import ReaderStatus, StorageConnection, StorageKind, WriterStatus
 from backend.tenancy.middleware import OPERATOR_PAGE
-from backend.tenancy.models import Feature, Tenant, TenantDomain, TenantStatus
+from backend.tenancy.models import Feature, FileStore, Tenant, TenantDomain, TenantStatus
 from backend.tenancy.resolve import current_tenant, normalize_host
 from backend.web import attempts, google_signin, pages
 from backend.web.auth import optional_staff
@@ -362,6 +362,8 @@ async def file_statistics(
         tenant = await db.scalar(select(Tenant).where(Tenant.slug == slug))
         if tenant is None:
             raise ApiError(404, ErrorCode.PAGE_NOT_FOUND)
+        if tenant.file_store is FileStore.BUCKET:  # its Drive folder is no longer its files
+            raise ApiError(503, ErrorCode.FILES_MOVING)
         await db.close()  # the registry read began an unscoped transaction
         scope_to_tenant(db.sync_session, tenant.id)
         try:

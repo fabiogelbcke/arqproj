@@ -10824,6 +10824,7 @@
           "invalid_stage",
           "stage_name_taken",
           "invalid_meeting",
+          "files_moving",
           "files_unavailable",
           "file_not_found",
           "file_too_large",

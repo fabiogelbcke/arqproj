@@ -21,8 +21,17 @@ from backend.db.engine import get_tenant_session
 from backend.identity.models import Role
 from backend.projects.enums import ProjectStatus
 from backend.projects.models import Project
+from backend.tenancy.models import FileStore
+from backend.tenancy.resolve import CurrentTenant
 from backend.web.auth import CurrentStaff, require_csrf
 from backend.web.errors import ApiError, ErrorCode
+
+
+def refuse_on_bucket(tenant: CurrentTenant | None) -> None:
+    """For what still works only in Drive (A50): an office on the bucket is
+    refused, so nothing is written to, or read from, a store it has left."""
+    if tenant is not None and tenant.file_store is FileStore.BUCKET:
+        raise ApiError(503, ErrorCode.FILES_MOVING)
 
 
 def refuse_unless_owner(staff: CurrentStaff) -> None:
