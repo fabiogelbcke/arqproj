@@ -1932,7 +1932,15 @@ Built in parts (28 Dec 2026), each behind `file_store`:
    projects and stages) is refused with a clear message, never sent to Drive.
    Hidden files are left off the page for staff too until part 4. Covers, logos
    and the portfolio still come from Drive.
-2. Uploads, new versions and sections.
+2. **Uploads, new versions and sections:** up to 500 MB, sent straight to the
+   bucket. An upload has its row from the start, not ready; a new file's waits
+   archived, so it holds no name, and takes a free one when it is all in. A
+   version's number is given when it starts; the same file sent again after a
+   break goes on with that row, so no number is skipped (another file sent
+   instead takes the next one). The browser reports the end; the maintenance
+   pass finishes, 5 minutes on, what arrived unreported. The "file published"
+   event names the version by its id in `project_events.item_id`, so
+   `version_id` can wait for the change that moves the other references.
 3. Thumbnails.
 4. Renaming, moving, hiding, and archiving with restore.
 
