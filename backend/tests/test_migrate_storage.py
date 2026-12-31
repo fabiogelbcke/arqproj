@@ -24,7 +24,7 @@ from backend.portfolio.models import Portfolio
 from backend.projects.enums import CoverType
 from backend.projects.models import ProjectStage
 from backend.settings import Settings
-from backend.storage.base import SHORTCUT_TYPE, StorageItem
+from backend.storage.base import SHORTCUT_TYPE, StorageError, StorageItem, StorageProblem
 from backend.storage.folder import FolderStorage
 from backend.storage.memory import MemoryStorage
 from backend.storage.models import StorageConnection, StorageKind
@@ -153,6 +153,28 @@ async def test_two_files_of_one_name_keep_both_the_second_renamed(plan):
     assert line in report(plan, "alinea")
 
 
+async def test_files_claiming_one_version_are_listed_to_fix_before_the_switch():
+    d = drive()
+    for item_id, name, folder in (
+        ("c1", "Corte.pdf", "renders"),
+        ("c2", "Corte v2.pdf", "renders"),
+        ("c3", "corte-v2.pdf", "renders"),
+        ("h1", "Forro.pdf", "arq"),  # archived: nobody misses their history
+        ("h2", "Forro.pdf", "arq"),
+    ):
+        d.add_file(item_id, name, folder, b"c", PDF)
+    found = await plan_tenant(d, jardim_source())
+    settle_names(found)
+    place = "Casa Jardim / Estudo preliminar"
+    assert sorted(found.clashes) == [
+        (place, ["Memorial.pdf", "Memorial.pdf"]),
+        (f"{place} / Renders", ["Corte v2.pdf", "Corte.pdf", "corte-v2.pdf"]),
+    ]
+    for name in ("Corte.pdf", "Corte v2.pdf", "corte-v2.pdf"):  # each a file of its own
+        assert [v.number for v in named(found, name).versions] == [1]
+    assert f"  {place} / Renders: Corte v2.pdf, Corte.pdf, corte-v2.pdf" in report(found, "alinea")
+
+
 async def test_a_before_and_after_pair_keeps_its_title_and_labels(plan):
     (pair,) = plan.pairs
     assert (pair.before.shown, pair.after.shown) == (
@@ -208,6 +230,31 @@ async def test_a_project_folder_drive_wont_list_is_reported_with_its_stages():
     unreadable = [(s.where, s.name) for s in planned.skipped if s.reason is SkipReason.UNREADABLE]
     assert ("Casa Jardim", "Estudo preliminar") in unreadable
     assert all(f.stage_id != STUDY for f in planned.files)
+
+
+class ListsOnce:
+    """Drive answering a folder's first listing, then failing (after its own
+    retries) the next."""
+
+    def __init__(self, inner: MemoryStorage, folder: str) -> None:
+        self._inner, self._folder, self._listed = inner, folder, 0
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    async def list_folder(self, folder_id):
+        if folder_id == self._folder:
+            self._listed += 1
+            if self._listed > 1:
+                raise StorageError(StorageProblem.UNAVAILABLE, "Drive says no")
+        return await self._inner.list_folder(folder_id)
+
+
+async def test_a_stage_whose_second_listing_fails_is_reported_and_left_alone():
+    planned = await plan_tenant(ListsOnce(drive(), "s1"), jardim_source())
+    unreadable = [s.where for s in planned.skipped if s.reason is SkipReason.UNREADABLE]
+    assert "Casa Jardim / Estudo preliminar" in unreadable
+    assert STUDY not in planned.stages  # so nothing in it is hidden or archived
 
 
 # -- covers, logos and the portfolio --------------------------------------------------
@@ -321,8 +368,11 @@ async def test_the_report_counts_each_project_and_writes_nothing(plan):
     assert "[shortcut] Casa Jardim / Estudo preliminar / Atalho" in text
 
 
-def test_only_the_dry_run_exists_for_now(capsys):
-    assert migrate_storage.main(["alinea"]) == 2
+@pytest.mark.parametrize("flags", [[], ["--dry-run", "--copy"]])
+def test_the_command_asks_for_a_dry_run_or_a_copy(capsys, flags):
+    with pytest.raises(SystemExit) as stopped:
+        migrate_storage.main(["alinea", *flags])
+    assert stopped.value.code == 2
     assert "--dry-run" in capsys.readouterr().err
 
 
@@ -380,7 +430,9 @@ async def test_the_tenant_is_read_alone_as_the_apps_login(app, db_session):
         )
     await db_session.flush()
     settings = Settings(environment="test")
-    storage, tenant = await read_tenant(app.state.sessionmaker, "alinea", settings, google=None)
+    _tenant, storage, tenant = await read_tenant(
+        app.state.sessionmaker, "alinea", settings, google=None
+    )
     assert [p.name for p in tenant.projects] == ["Casa alinea"]
     assert isinstance(storage, FolderStorage)
 
