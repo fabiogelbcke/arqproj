@@ -34,7 +34,7 @@ define on_database
 	else echo "ENV must be local, staging or production"; exit 2; fi
 endef
 
-.PHONY: help setup seed dev serve build api-types test e2e screenshots lint format migrate migrate-storage staff owner-link reset-link reset-tour tenant tenant-host operator-login alerts
+.PHONY: help setup seed dev serve build api-types test e2e screenshots lint format migrate migrate-storage thumbnails staff owner-link reset-link reset-tour tenant tenant-host operator-login alerts
 
 help: ## List the commands
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -111,6 +111,10 @@ staff: ## Staff account + invite link: make staff TENANT=alinea EMAIL=you@x.com 
 migrate-storage: ## Report what moving an office's files to Unio's bucket would make (COPY=1: copy them, writing the tables): make migrate-storage TENANT=alinea [COPY=1] [ENV=staging|production]
 	@test -n "$(TENANT)" || { echo "Usage: make migrate-storage TENANT=alinea [COPY=1] [ENV=staging|production]"; exit 2; }
 	$(call on_database,FILES_BUCKET=$(or $(FILES_BUCKET_$(ENV)),$(FILES_BUCKET)) uv run python -m backend.commands.migrate_storage "$(TENANT)" $(if $(COPY),--copy,--dry-run))
+
+thumbnails: ## Small images of an office's files in Unio's bucket, once copied: make thumbnails TENANT=alinea [ENV=staging|production]
+	@test -n "$(TENANT)" || { echo "Usage: make thumbnails TENANT=alinea [ENV=staging|production]"; exit 2; }
+	$(call on_database,FILES_BUCKET=$(or $(FILES_BUCKET_$(ENV)),$(FILES_BUCKET)) uv run python -m backend.commands.make_thumbnails "$(TENANT)")
 
 owner-link: ## One-time owner signup: make owner-link TENANT=alinea [DAYS=7] [ENV=staging|production]
 	@test -n "$(TENANT)" || { echo "Usage: make owner-link TENANT=alinea [DAYS=7] [ENV=staging|production]"; exit 2; }

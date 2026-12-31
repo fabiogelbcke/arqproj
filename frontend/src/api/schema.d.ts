@@ -1998,6 +1998,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/stages/{position}/uploads/done": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Done
+         * @description The browser sent all of a file to the bucket: checked there, then shown.
+         *     Asked again, it answers the same.
+         */
+        post: operations["upload_done_api_projects__project_id__stages__position__uploads_done_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/stages/{position}/uploads/check": {
         parameters: {
             query?: never;
@@ -4233,6 +4254,8 @@ export interface components {
              * @default []
              */
             recipients: components["schemas"]["RecipientOut"][];
+            /** Upload Max Mb */
+            upload_max_mb?: number | null;
         };
         /** StageFilesOut */
         StageFilesOut: {
@@ -4372,6 +4395,11 @@ export interface components {
             /** Comparison */
             comparison?: boolean | null;
         };
+        /** UploadDoneIn */
+        UploadDoneIn: {
+            /** Upload */
+            upload: string;
+        };
         /** UploadFailedIn */
         UploadFailedIn: {
             /** Name */
@@ -4401,6 +4429,8 @@ export interface components {
             mime_type: string;
             /** Version Of */
             version_of?: string | null;
+            /** Again */
+            again?: string | null;
             /** Folder */
             folder?: string | null;
         };
@@ -4408,6 +4438,8 @@ export interface components {
         UploadOut: {
             /** Upload Url */
             upload_url: string;
+            /** Upload */
+            upload?: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -11222,6 +11254,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    upload_done_api_projects__project_id__stages__position__uploads_done_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                position: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadDoneIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
             /** @description Service Unavailable */

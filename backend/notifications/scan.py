@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 import random
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 
@@ -31,6 +32,8 @@ from backend.comments import alerts
 from backend.comments.models import Author, Comment
 from backend.db.isolation import scope_to_tenant
 from backend.documents.versions import shown_name
+from backend.files.models import File, FileVersion
+from backend.files.uploads import finish_unreported, unreported
 from backend.notifications import digest, notices, reminders, whatsapp_updates
 from backend.notifications.email import EmailSender
 from backend.notifications.events import CLIENT_VISIBLE, record
@@ -45,7 +48,8 @@ from backend.notifications.office import office_of
 from backend.notifications.whatsapp import WhatsAppSender
 from backend.projects.models import Project, ProjectStage
 from backend.storage.base import StorageError, StorageProblem
-from backend.tenancy.models import Tenant, TenantStatus
+from backend.storage.bucket import Bucket
+from backend.tenancy.models import FileStore, Tenant, TenantStatus
 from backend.web.page_files import _in_project, stage_groups, storage_view
 
 log = logging.getLogger(__name__)
@@ -258,6 +262,7 @@ async def _scan_office(
     deadline: float,
     whatsapp,
     rules: notices.Notices,
+    bucket=None,
 ) -> None:
     async with sessionmaker() as db:
         scope_to_tenant(db.sync_session, tenant_id)
@@ -273,6 +278,12 @@ async def _scan_office(
         untold = select(Comment.project_id).where(
             Comment.author == Author.CLIENT, Comment.staff_notified_at.is_(None)
         )
+        # And, on the bucket (A50), uploads to finish: a proposal takes files too.
+        arrived = (
+            select(File.project_id)
+            .join(FileVersion, FileVersion.file_id == File.id)
+            .where(File.project_id.is_not(None), *unreported())
+        )
         project_ids = list(
             await db.scalars(
                 select(Project.id).where(
@@ -280,11 +291,13 @@ async def _scan_office(
                     Project.status.in_(CLIENT_VISIBLE)
                     | Project.id.in_(waiting)
                     | Project.id.in_(loose)
-                    | Project.id.in_(untold),
+                    | Project.id.in_(untold)
+                    | Project.id.in_(arrived),
                 )
             )
         )
         office = await office_of(db, settings, tenant_id) if project_ids else None
+        store = await db.scalar(select(Tenant.file_store).where(Tenant.id == tenant_id))
     report.offices += 1
     random.shuffle(project_ids)  # if passes keep running out of time, not always the same last
     for index, project_id in enumerate(project_ids):
@@ -296,6 +309,9 @@ async def _scan_office(
         async with sessionmaker() as db:
             scope_to_tenant(db.sync_session, tenant_id)
             try:
+                if store is FileStore.BUCKET and bucket is not None:
+                    # Before the lock, which a commit ends; `finish` is safe twice.
+                    report.new_files += await finish_unreported(db, bucket, project_id)
                 # The lock first, so the office's folder and the project's are read
                 # under it: a switch of Drive account (hold_scans) is seen whole.
                 if not await db.scalar(
@@ -351,12 +367,14 @@ async def run_maintenance(
     sender: EmailSender | None = None,
     budget: float | None = None,
     whatsapp: WhatsAppSender | None = None,
+    bucket: Callable[[], Awaitable[Bucket]] | None = None,
 ) -> Report:
     """One pass over every active office: new files, meeting reminders, then the
     emails that are due (none without a `sender`) and their WhatsApp messages
     (none without `whatsapp`). With a `budget` in seconds, no new project starts
     after it: each project's work is saved as it finishes, and the rest is the
-    next pass's (section 4: bounded work)."""
+    next pass's (section 4: bounded work). `bucket` opens the file bucket, for
+    the offices on it (A50): uploads that arrived unreported are finished."""
     async with sessionmaker() as db:
         offices = list(
             await db.scalars(select(Tenant.id).where(Tenant.status == TenantStatus.ACTIVE))
@@ -368,7 +386,16 @@ async def run_maintenance(
     for tenant_id in offices:
         try:
             await _scan_office(
-                sessionmaker, settings, google, sender, tenant_id, report, deadline, whatsapp, rules
+                sessionmaker,
+                settings,
+                google,
+                sender,
+                tenant_id,
+                report,
+                deadline,
+                whatsapp,
+                rules,
+                bucket,
             )
         except Exception:
             # One office's trouble (once, a time zone Python doesn't know) is that

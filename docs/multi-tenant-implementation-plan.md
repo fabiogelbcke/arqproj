@@ -1759,7 +1759,8 @@ browser reports success, the app checks the object's size, sets the version's
 event (A28) then and there. That event is what the maintenance pass's scan of
 Drive (A10) records today, so emails, the updates feed and "Atualizado" work as
 before, with no scan. The server never pulls a whole file just to check it: the
-upload's SHA-256 is computed when the thumbnail job reads the file anyway (Fabio,
+upload's SHA-256 is computed when its thumbnail is made, which reads the file anyway
+(none for a file without one; Fabio,
 14 Dec 2026).
 
 **Downloads and previews.** The bucket is never public. After its usual access
@@ -1790,13 +1791,15 @@ the bucket, 14 Dec 2026), and the pages' Content-Security-Policy must allow
 through the app's resize path and the CDN cache.
 
 **Thumbnails.** Drive makes previews today, PDFs included; Cloud Storage makes none. The app
-makes them after upload, at the sizes the pages ask Drive for today (480, 960 and
+makes them the first time a page asks for one, at the sizes the pages ask Drive for today (480, 960 and
 2000 px on the long side, WebP), which also serve covers and portfolio photos in
 place of Drive's thumbnails (`serve_stored_image`): images with Pillow, PDFs from their first page with
 `pypdfium2` (PyMuPDF's AGPL licence would reach the app's source). A frame of each
 video comes soon after phase 1, a to-do (it needs a video tool in the app's
-image). Until one exists the page shows the file-type icon; a backfill job makes
-them for migrated files.
+image). A file without one shows the file-type icon; `make thumbnails` makes a
+migrated office's before its switch. The server has 512 MB, so one file is drawn
+at a time, in a process of its own that is stopped after 25 seconds and holds none
+of the app's settings, and only originals up to 64 MB (28 Dec 2026).
 
 **What the Drive-only rules become.** "Only files the app created" (`drive.file`)
 no longer applies, so staff rename, hide, move and archive every file (A25, A31,
@@ -1932,8 +1935,17 @@ Built in parts (28 Dec 2026), each behind `file_store`:
    projects and stages) is refused with a clear message, never sent to Drive.
    Hidden files are left off the page for staff too until part 4. Covers, logos
    and the portfolio still come from Drive.
-2. Uploads, new versions and sections.
-3. Thumbnails.
+2. **Uploads, new versions and sections:** up to 500 MB, sent straight to the
+   bucket. An upload has its row from the start, not ready; a new file's waits
+   archived, so it holds no name, and takes a free one when it is all in. A
+   version's number is given when it starts; the same file sent again after a
+   break goes on with that row, so no number is skipped (another file sent
+   instead takes the next one). The browser reports the end; the maintenance
+   pass finishes, 5 minutes on, what arrived unreported. The "file published"
+   event names the version by its id in `project_events.item_id`, so
+   `version_id` can wait for the change that moves the other references.
+3. **Thumbnails**, made when first asked for, and `make thumbnails` for an office
+   already copied. Covers and the portfolio use them when they move to the bucket.
 4. Renaming, moving, hiding, and archiving with restore.
 
 There is no double write. With two active offices, both working closely with the
@@ -2069,7 +2081,7 @@ waits until there are none.
 | Version grouping changes (names that looked like one document) | The page's own rules; dry-run report reviewed per office before the switch |
 | PDF thumbnails missing or slow | File-type icon until the thumbnail exists; a backfill for migrated files |
 | A signed link shared outside | Download links expire in minutes, after the app's access check; an upload session writes only its own object, which no page shows until the app marks its version ready |
-| Files deleted from the bucket by a bug or a mistake, once it is the only copy | Delete protection (Fabio, 14 Dec 2026), set up with the bucket before the first switch: the app's identity may create and read objects but not delete them, and Cloud Storage needs delete permission to overwrite, so every key is written once (a copy that fails its check is written again under a new version id; a thumbnail job that runs again skips the sizes already written, and a thumbnail is never remade under its key). Soft delete keeps anything deleted, by an operator say, restorable for 30 days |
+| Files deleted from the bucket by a bug or a mistake, once it is the only copy | Delete protection (Fabio, 14 Dec 2026), set up with the bucket before the first switch: the app's identity may create and read objects but not delete them, and Cloud Storage needs delete permission to overwrite, so every key is written once (a copy that fails its check is written again under a new version id; making thumbnails again skips the sizes already written, and a thumbnail is never remade under its key). Soft delete keeps anything deleted, by an operator say, restorable for 30 days |
 
 **Rollback:** setting the office's `file_store` back to `drive` returns it to
 reading its Drive folder as it was at the switch, plus what the backup copied:
