@@ -663,6 +663,7 @@ export function installExampleApi(now = new Date(), preview?: ExamplePreview) {
             url: URL.createObjectURL(body),
             updated: false,
             clash: false,
+            hidden: false,
             older: [],
           };
           const pair = target.pair && pairs.get(target.pair.id);

@@ -89,3 +89,7 @@ export const fileSource = {
    *  answer says "attachment" itself). */
   bundled: false,
 };
+
+/** Whether the office's files are in Unio's own storage (A50), not in its Drive:
+ *  only those offices have an upload limit of their own. */
+export const ownStorage = (staff: { upload_max_mb?: number | null }) => staff.upload_max_mb != null;

@@ -61,6 +61,7 @@ PUBLIC = {
     "GET /brand/unio-dark.png": "a static file",
     "GET /tour-projeto": "the example project",
     "GET /api/local-objects/{token}": "local only, the bucket's stand-in: the token is the link",
+    "PUT /api/local-objects/{token}": "local only, the bucket's stand-in: the token is the upload",
     "GET /share/exemplo": "the example project's share link",
     "GET /privacidade": "the privacy policy",
     "GET /termos": "the terms of use",

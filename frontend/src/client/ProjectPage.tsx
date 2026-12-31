@@ -1,6 +1,6 @@
 // The client's project page, read-only (slice 2.3), after the fresh prototype's
 // markup: its stylesheet (prototype.css) styles these same class names.
-import { Suspense, lazy, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useMemo, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { flushSync } from "react-dom";
 
@@ -46,6 +46,7 @@ const CompleteProject = lazy(() => import("./StageEditing").then((m) => ({ defau
 const ReorderStages = lazy(() => import("./StageEditing").then((m) => ({ default: m.ReorderStages })));
 const StageEditForm = lazy(() => import("./StageEditing").then((m) => ({ default: m.StageEditForm })));
 const StageDrop = lazy(() => import("./StageUploads").then((m) => ({ default: m.StageDrop })));
+const ArchivedFiles = lazy(() => import("./ArchivedFiles").then((m) => ({ default: m.ArchivedFiles })));
 const FileMenu = lazy(() => import("./StageUploads").then((m) => ({ default: m.FileMenu })));
 const ComparisonMenu = lazy(() => import("./Comparisons").then((m) => ({ default: m.ComparisonMenu })));
 const AddCard = lazy(() => import("./Comparisons").then((m) => ({ default: m.AddCard })));
@@ -56,7 +57,7 @@ const CoverPicker = lazy(() => import("./CoverEditing").then((m) => ({ default: 
 const SetupSteps = lazy(() => import("./SetupSteps").then((m) => ({ default: m.SetupSteps })));
 // "Compartilhar arquivos" (A37), loaded when it opens.
 const SharePanel = lazy(() => import("./SharePanel").then((m) => ({ default: m.SharePanel })));
-import { capitalized, day, detailValue, fileSource, googleCalendarLink, meetingWhen, paragraphs, type Page } from "./format";
+import { capitalized, day, detailValue, fileSource, googleCalendarLink, meetingWhen, ownStorage, paragraphs, type Page } from "./format";
 import { capture } from "../posthog";
 import { SETUP_PARAM } from "../projects/setup";
 
@@ -90,6 +91,16 @@ function useStageFiles(slug: string, version: unknown): FilesState | null {
     );
   }, [slug, version]);
   return state;
+}
+
+function withoutHidden(state: FilesState | null): FilesState | null {
+  const some = state?.stages.some((s) => s.groups.some((g) => g.files.some((f) => f.hidden)));
+  if (!state || !some) return state;
+  const stages = state.stages.map((stage) => ({
+    ...stage,
+    groups: stage.groups.map((group) => ({ ...group, files: group.files.filter((file) => !file.hidden) })),
+  }));
+  return { ...state, stages };
 }
 
 /** Edit mode: where file cards can be dropped (fileDrag), and which target the
@@ -176,7 +187,7 @@ function FileCard({
   const details = useId();
   return (
     <div
-      className={`file${drag ? " is-draggable" : ""}`}
+      className={`file${drag ? " is-draggable" : ""}${file.hidden ? " is-hidden" : ""}`}
       data-file={file.key}
       draggable={!!drag}
       onDragStart={drag && ((event) => startDrag(event, drag))}
@@ -212,6 +223,8 @@ function FileCard({
               </span>
             )}
             {file.updated && <span className="file__updated">{t("files.updated")}</span>}
+            {/* Staff only: the client doesn't get this file at all. */}
+            {file.hidden && <span className="file__hidden">{t("files.hidden")}</span>}
             {[fileSize(file.size, i18n.language), day(file.modified_at, i18n.language, timeZone)]
               .filter(Boolean)
               .join(", ")}
@@ -1092,8 +1105,11 @@ export function ProjectPage({
   const mainColumn = useRef<HTMLDivElement>(null);
   const sideColumn = useRef<HTMLDivElement>(null);
   const moved = useBalancedColumns(mainColumn, sideColumn);
-  const stageFiles = useStageFiles(slug, page);
   const [editing, setEditing] = useState(false);
+  const allFiles = useStageFiles(slug, page);
+  // "Ver como cliente" is what the client sees: files hidden from it (A50) are
+  // listed, marked, only while editing.
+  const stageFiles = useMemo(() => (editing ? allFiles : withoutHidden(allFiles)), [allFiles, editing]);
   // Straight from "Novo projeto": the setup steps open over the page, once (a
   // reload of the address doesn't open them again).
   const [settingUp, setSettingUp] = useState(() => new URLSearchParams(window.location.search).has(SETUP_PARAM));
@@ -1639,6 +1655,7 @@ export function ProjectPage({
                 <AddStage page={page} staff={staff!} onChanged={stagesChanged} locked={stagesLocked} />
                 <ReorderStages page={page} staff={staff!} onChanged={stagesChanged} onReordered={reordered} locked={stagesLocked} />
                 <CompleteProject page={page} staff={staff!} onChanged={stagesChanged} />
+                {ownStorage(staff!) && <ArchivedFiles page={page} slug={slug} onChanged={() => onChanged?.()} />}
               </Suspense>
             </div>
           )}

@@ -3,12 +3,16 @@
     POST /api/projects/{id}/stages/{n}/uploads   open an upload; says where to send the file
     POST .../uploads/check                       which names would be a new version (A25)
     POST .../uploads/failed                      the browser's report of one that failed
+    POST .../uploads/done                        ... of one that arrived (the bucket only)
     POST /api/projects/{id}/stages/{n}/folders   "Nova seção": a subfolder of the stage
     POST .../folders/rename                      "Renomear seção"
     POST .../folders/hide                        "Ocultar seção": a leading "_"
     PUT  /api/local-uploads/{token}              local folders only (never deployed): take it
     POST /api/pages/{slug}/files/{key}/hide      "Ocultar do cliente": a leading "_"
     POST /api/pages/{slug}/files/{key}/move      "Mover para outra etapa"
+
+An office on Unio's bucket (A50) has the same routes, answered by
+bucket_uploads.py; the rest of this describes Drive.
 
 Any staff member uploads, at most 100 MB a file (Fabio, 16 Oct 2026). The app
 checks the request and opens a Google resumable upload in the stage's folder
@@ -64,7 +68,9 @@ from backend.projects.models import Project, ProjectStage
 from backend.security import keys
 from backend.storage.base import StorageError
 from backend.storage.google_connect import ConnectError
+from backend.tenancy.models import FileStore
 from backend.tenancy.resolve import CurrentTenant, current_tenant
+from backend.web import bucket_changes, bucket_uploads
 from backend.web.access import changeable, changeable_project
 from backend.web.auth import CurrentStaff, require_csrf
 from backend.web.errors import ApiError, ErrorCode, documented
@@ -101,6 +107,9 @@ class UploadIn(BaseModel):
     # "Enviar nova versão": a file's key from the page; saved as the next version
     # of its document, in its folder.
     version_of: str | None = Field(default=None, max_length=2000)
+    # The same file again, after an upload of it that broke: that one's `upload`, so
+    # a version keeps the number it was given (A50). Unio's bucket only.
+    again: str | None = Field(default=None, max_length=2000)
     # A section of the stage, by its name; None: the stage's folder itself.
     folder: str | None = Field(default=None, max_length=255)
 
@@ -109,6 +118,9 @@ class UploadOut(BaseModel):
     # Send the file here with one PUT: Google's upload session, or the app's own
     # stand-in for local folders.
     upload_url: str
+    # On the bucket (A50): what to send to `uploads/done` once it is all there.
+    # None on Drive, where the page lists what arrived.
+    upload: str | None = None
 
 
 def _clean(name: str) -> str:
@@ -243,10 +255,17 @@ async def start_upload(
     project_id: uuid.UUID,
     position: int,
     body: UploadIn,
-    _changeable: Project = Depends(changeable_project),
+    changeable_now: Project = Depends(changeable_project),
+    staff: CurrentStaff = Depends(require_csrf),
     tenant: CurrentTenant = Depends(current_tenant),
     db: AsyncSession = Depends(get_tenant_session),
 ) -> UploadOut:
+    if tenant.file_store is FileStore.BUCKET:
+        url, upload = await bucket_uploads.start(
+            request, db, changeable_now, position, body, _clean(body.name), staff.user_id
+        )
+        _started(request, body, position)
+        return UploadOut(upload_url=url, upload=upload)
     if body.size > UPLOAD_MAX:
         raise ApiError(422, ErrorCode.FILE_TOO_LARGE)
     name = _clean(body.name)
@@ -288,6 +307,11 @@ async def start_upload(
     log.info(
         "uploads: opened for %s/%s, stage %s, %s bytes", tenant.id, project_id, position, body.size
     )
+    _started(request, body, position)
+    return UploadOut(upload_url=url)
+
+
+def _started(request: Request, body: UploadIn, position: int) -> None:
     capture(
         request,
         AnalyticsEvent.UPLOAD_STARTED,
@@ -297,7 +321,32 @@ async def start_upload(
             "stage_position": position,
         },
     )
-    return UploadOut(upload_url=url)
+
+
+class UploadDoneIn(BaseModel):
+    upload: str = Field(max_length=2000)  # as the upload was opened with
+
+
+@router.post(
+    "/api/projects/{project_id}/stages/{position}/uploads/done",
+    status_code=204,
+    responses=documented(401, 404, 409, 503),
+)
+async def upload_done(
+    request: Request,
+    project_id: uuid.UUID,
+    position: int,
+    body: UploadDoneIn,
+    project: Project = Depends(changeable_project),
+    tenant: CurrentTenant = Depends(current_tenant),
+    db: AsyncSession = Depends(get_tenant_session),
+) -> Response:
+    """The browser sent all of a file to the bucket: checked there, then shown.
+    Asked again, it answers the same."""
+    if tenant.file_store is not FileStore.BUCKET:
+        raise ApiError(404, ErrorCode.FILE_NOT_FOUND)
+    await bucket_uploads.finish(request, db, project, body.upload)
+    return Response(status_code=204)
 
 
 class CheckIn(BaseModel):
@@ -329,12 +378,15 @@ async def check_upload(
     project_id: uuid.UUID,
     position: int,
     body: CheckIn,
-    _changeable: Project = Depends(changeable_project),
+    changeable_now: Project = Depends(changeable_project),
     tenant: CurrentTenant = Depends(current_tenant),
     db: AsyncSession = Depends(get_tenant_session),
 ) -> CheckOut:
     """Which of these names match a document in the stage's folder, so the page
     can ask "É uma nova versão de Planta.pdf?" (A25)."""
+    if tenant.file_store is FileStore.BUCKET:
+        found = await bucket_uploads.matches(request, db, changeable_now, position, body, _clean)
+        return CheckOut(matches=[MatchOut(**match) for match in found])
     project, stage, reader = await _stage_for_upload(
         request, db, tenant, project_id, position, body.row_version
     )
@@ -383,7 +435,7 @@ async def create_section(
     project_id: uuid.UUID,
     position: int,
     body: SectionIn,
-    _changeable: Project = Depends(changeable_project),
+    changeable_now: Project = Depends(changeable_project),
     tenant: CurrentTenant = Depends(current_tenant),
     db: AsyncSession = Depends(get_tenant_session),
 ) -> Response:
@@ -393,6 +445,10 @@ async def create_section(
         name = _clean(body.name)
     except ApiError:
         raise ApiError(422, ErrorCode.INVALID_FOLDER_NAME) from None
+    if tenant.file_store is FileStore.BUCKET:
+        await bucket_uploads.create_section(db, changeable_now, position, body.row_version, name)
+        capture(request, AnalyticsEvent.SECTION_CREATED, {"stage_position": position})
+        return Response(status_code=204)
     _project, stage, reader = await _stage_for_upload(
         request, db, tenant, project_id, position, body.row_version
     )
@@ -493,7 +549,7 @@ async def rename_section(
     project_id: uuid.UUID,
     position: int,
     body: SectionRenameIn,
-    _changeable: Project = Depends(changeable_project),
+    changeable_now: Project = Depends(changeable_project),
     tenant: CurrentTenant = Depends(current_tenant),
     db: AsyncSession = Depends(get_tenant_session),
 ) -> Response:
@@ -502,6 +558,11 @@ async def rename_section(
         new_name = _clean(body.new_name)
     except ApiError:
         raise ApiError(422, ErrorCode.INVALID_FOLDER_NAME) from None
+    if tenant.file_store is FileStore.BUCKET:
+        await bucket_uploads.rename_section(
+            db, changeable_now, position, body.row_version, body.name, new_name
+        )
+        return Response(status_code=204)
     stage, reader, folder = await _section_to_change(
         request, db, tenant, project_id, position, body
     )
@@ -531,12 +592,15 @@ async def hide_section(
     project_id: uuid.UUID,
     position: int,
     body: SectionChangeIn,
-    _changeable: Project = Depends(changeable_project),
+    changeable_now: Project = Depends(changeable_project),
     tenant: CurrentTenant = Depends(current_tenant),
     db: AsyncSession = Depends(get_tenant_session),
 ) -> Response:
     """ "Ocultar seção": the folder, with its files and its name, goes into its
     stage's `_arquivados`, which the page never shows (A05), to staff or clients."""
+    if tenant.file_store is FileStore.BUCKET:
+        await bucket_uploads.hide_section(db, changeable_now, position, body.row_version, body.name)
+        return Response(status_code=204)
     stage, reader, folder = await _section_to_change(
         request, db, tenant, project_id, position, body
     )
@@ -666,6 +730,10 @@ async def hide_file(
     name, which the page doesn't show: every version of its document, so the
     client doesn't see the one before instead; and only if the app may move all
     of them, checked before any is moved (as a comparison is hidden)."""
+    if tenant.file_store is FileStore.BUCKET:
+        await bucket_changes.hide(request, db, project, key)
+        capture(request, AnalyticsEvent.FILE_HIDDEN)
+        return Response(status_code=204)
     reader, item, found = await _item_at(request, db, project, key)
     try:
         documents = await _documents(reader, found["f"])
@@ -720,6 +788,10 @@ async def rename_file(
     (A25); only if the app may rename all of them, checked before any is (as a
     file is hidden). The file keeps its identity, so its comments, updates and
     share links follow it."""
+    if tenant.file_store is FileStore.BUCKET:
+        count = await bucket_changes.rename(request, db, project, key, body.name, _clean)
+        capture(request, AnalyticsEvent.FILE_RENAMED, {"versions": count})
+        return Response(status_code=204)
     reader, item, found = await _item_at(request, db, project, key)
     try:
         documents = await _documents(reader, found["f"])
@@ -794,6 +866,12 @@ async def move_file(
     """Into a stage's folder, at its top or into one of its sections (the same
     stage's too). The file keeps its identity, so it is not "new" again and sends
     no email (A10)."""
+    if tenant.file_store is FileStore.BUCKET:
+        await bucket_changes.move(
+            request, db, project, key, body.position, body.row_version, body.folder
+        )
+        capture(request, AnalyticsEvent.FILE_MOVED)
+        return Response(status_code=204)
     if project.row_version != body.row_version:
         raise ApiError(409, ErrorCode.PROJECT_CHANGED)  # that position may be another stage now
     stage = await db.scalar(

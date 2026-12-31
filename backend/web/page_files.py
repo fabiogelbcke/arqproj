@@ -51,7 +51,7 @@ from fastapi.responses import (
     StreamingResponse,
 )
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.comments.models import Author, Comment
@@ -61,6 +61,7 @@ from backend.documents import comparisons, versions
 from backend.documents.versions import shown_name
 from backend.files import listing
 from backend.files.models import FileVersion
+from backend.files.thumbnails import Source
 from backend.identity.models import Role
 from backend.notifications.models import EventKind, ProjectEvent
 from backend.projects.enums import ProjectStatus
@@ -70,6 +71,7 @@ from backend.storage.base import StorageError, StorageItem, StorageProblem
 from backend.storage.bucket import files_bucket, local_objects
 from backend.storage.connections import storage_for
 from backend.storage.models import StorageConnection
+from backend.storage.objects import thumbnail_key
 from backend.tenancy.models import FileStore, Locale, Tenant
 from backend.tenancy.resolve import CurrentTenant, current_tenant
 from backend.transfers import link_given, measured
@@ -118,6 +120,8 @@ class FileOut(BaseModel):
     # Another file of its folder claims the same version: shown on its own, and
     # staff are asked to rename one.
     clash: bool = False
+    # Staff only: hidden from the client ("Ocultar do cliente", A50).
+    hidden: bool = False
     older: list[FileOut] = []  # "Versões anteriores", newest first, by Drive's names
     # A before-and-after comparison (A46): this card is its "before" side, named
     # by the comparison's title ("Cozinha"), with the "after" side here.
@@ -508,12 +512,6 @@ async def page_files(
 # -- an office on the bucket (A50): the same page, from the file tables -------------
 
 
-def _identity(version: FileVersion) -> str:
-    """What comments and events call a version: still its Drive id for a file
-    brought over, until those point at the file tables (plan section 15)."""
-    return version.drive_id or str(version.id)
-
-
 def _bucket_card(
     request: Request, project: Project, shown: listing.ShownFile, now: datetime
 ) -> FileOut:
@@ -530,6 +528,7 @@ def _bucket_card(
 
     current = shown.current
     card = one(current, shown.name)
+    card.hidden = shown.file.hidden_at is not None
     if current.number >= 2:  # a first version is never numbered (A25)
         card.version = current.number
         card.updated = current.created_at > now - timedelta(days=versions.UPDATED_DAYS)
@@ -556,6 +555,7 @@ def _bucket_entry(request: Request, project: Project, entry, now: datetime) -> F
     card.name = entry.comparison.title
     card.modified_at = max(card.modified_at, after.modified_at)
     card.updated = card.updated or after.updated
+    card.hidden = card.hidden or after.hidden
     return card
 
 
@@ -569,7 +569,7 @@ async def _bucket_page(
             .order_by(ProjectStage.position)
         )
     )
-    found = await listing.stage_files(db, project.id, stage_ids)
+    found = await listing.stage_files(db, project.id, stage_ids, staff is not None)
     now = datetime.now(UTC)
     visible: dict = {}
     stages = []
@@ -586,7 +586,7 @@ async def _bucket_page(
                 said = []
                 for side in sides:
                     for version in side.versions:
-                        identity = _identity(version)
+                        identity = listing.identity(version)
                         said.append(identity)
                         if pair:  # one entry under its title, as one card
                             about = (
@@ -598,7 +598,8 @@ async def _bucket_page(
                         else:
                             number = version.number if side.current.number >= 2 else None
                             about = (position, side.name, number, None)
-                        visible[identity] = about
+                        if side.file.hidden_at is None:  # "Atualizações" is the client's
+                            visible[identity] = about
                 card = _bucket_entry(request, project, entry, now)
                 card.comments = [comment_out(c, staff) for c in talk.of_items(said)]
                 cards.append(card)
@@ -623,7 +624,7 @@ async def _bucket_file(
         version_id = uuid.UUID(read_key(request, project, key).get("b", ""))
     except ValueError:  # a key from before the switch: the page lists again
         raise ApiError(404, ErrorCode.FILE_NOT_FOUND) from None
-    found = await listing.shown_version(db, project.id, version_id)
+    found = await listing.shown_version(db, project.id, version_id, staff is not None)
     if found is None:
         raise ApiError(404, ErrorCode.FILE_NOT_FOUND)  # archived, hidden or removed since
     file, version = found
@@ -640,6 +641,43 @@ async def _bucket_file(
     source = "preview" if shown_inline else "project_download"
     link_given(request, project, size, source, staff=staff is not None)
     # Never kept: the link stops working within minutes, and access may change.
+    return RedirectResponse(link, status_code=302, headers={**PAGE_HEADERS, **NO_STORE})
+
+
+async def _bucket_thumb(
+    request: Request, db: AsyncSession, project: Project, key: str, staff: bool
+) -> Response:
+    """Sends the browser to the version's small image, made now if nobody asked
+    before; 404 for a file without one, which keeps its icon."""
+    try:
+        version_id = uuid.UUID(read_key(request, project, key).get("b", ""))
+    except ValueError:
+        raise ApiError(404, ErrorCode.FILE_NOT_FOUND) from None
+    found = await listing.shown_version(db, project.id, version_id, staff)
+    if found is None:
+        raise ApiError(404, ErrorCode.FILE_NOT_FOUND)
+    version = found[1]
+    source = Source(
+        version.tenant_id, version.id, version.object_key, version.size, version.content_type
+    )
+    await db.commit()  # hold no connection while it is drawn
+    try:
+        bucket = await files_bucket(request.app)
+        there, sha256 = await request.app.state.thumbnails.ensure(bucket, source)
+        if not there:
+            return Response(status_code=404, headers={**PAGE_HEADERS, **NO_STORE})
+        link = await bucket.download_link(
+            thumbnail_key(source.tenant_id, source.version_id, THUMB_SIZE), "inline"
+        )
+    except StorageError as error:
+        raise _storage_failure(error, project, "preview") from None
+    if sha256 is not None:  # the file was just read whole: an upload's, noted now
+        await db.execute(
+            update(FileVersion)
+            .where(FileVersion.id == source.version_id, FileVersion.sha256.is_(None))
+            .values(sha256=sha256)
+        )
+        await db.commit()
     return RedirectResponse(link, status_code=302, headers={**PAGE_HEADERS, **NO_STORE})
 
 
@@ -664,6 +702,31 @@ async def local_object(request: Request, token: str) -> Response:
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.put("/api/local-objects/{token}", status_code=201, include_in_schema=False)
+async def receive_local_object(request: Request, token: str) -> Response:
+    """The bucket's part, on this machine only: takes an upload whole."""
+    settings = request.app.state.settings
+    if settings.deployed:
+        return Response(status_code=404)
+    objects = local_objects(settings)
+    expected = objects.expected(token)
+    if expected is None:
+        return Response(status_code=404)
+    key, size, kind = expected
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > size:
+            return Response(status_code=413)
+    if len(data) != size:
+        return Response(status_code=400)
+    try:
+        objects.write(key, bytes(data), kind)
+    except FileExistsError:
+        return Response(status_code=412)  # a key is written once, as in the bucket
+    return Response(status_code=201)
 
 
 UPDATES_SHOWN = 30
@@ -1036,8 +1099,8 @@ async def page_file_thumb(
 ) -> Response:
     try:
         project = await _readable(db, slug, staff, request)
-        if tenant.file_store is FileStore.BUCKET:  # none made yet: the file's icon
-            return Response(status_code=404, headers=PAGE_HEADERS)
+        if tenant.file_store is FileStore.BUCKET:
+            return await _bucket_thumb(request, db, project, key, staff is not None)
         storage, item = await _item(request, db, project, key)
         try:
             small = await storage.thumbnail(item, THUMB_SIZE)

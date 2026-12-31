@@ -327,6 +327,13 @@
 .client .file__version { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .client .files[data-view="list"] .file__version { position: static; width: auto; height: auto; overflow: visible; clip-path: none; margin-right: 6px; font-weight: 500; color: var(--ink); }
 .client .file__updated { display: inline-block; margin-right: 6px; padding: 0 7px; border-radius: var(--r-pill); background: var(--mark-soft); color: var(--ink); }
+.client .file__hidden { display: inline-block; margin-right: 6px; padding: 0 7px; border: 1px solid var(--line-strong); border-radius: var(--r-pill); color: var(--ink); }
+.client .file.is-hidden .file__thumb { opacity: 0.45; }
+.archived { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; max-height: 50vh; overflow-y: auto; }
+.archived li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.archived__file { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.archived__file small { font-size: var(--text-sm); }
+.archived__note { margin: 0 0 14px; }
 .client .file__clash { display: block; margin-top: 4px; font-size: var(--text-xs); color: var(--danger); }
 /* A new version on its way, beside the file's "⋯". */
 .client .filemenu__progress { position: absolute; top: 12px; right: 36px; width: 56px; height: 6px; }

@@ -76,6 +76,7 @@ export function exampleProject(now: Date, timeZone: string): ExampleProject {
     url,
     updated: false,
     clash: false,
+    hidden: false,
     older: [],
     comments: [],
   });

@@ -34,6 +34,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.comments.threads import office_said, still_said
+from backend.files import listing
 from backend.notifications import whatsapp_updates
 from backend.notifications.email import Email, EmailError, EmailSender
 from backend.notifications.events import CLIENT_VISIBLE
@@ -56,7 +57,7 @@ from backend.projects.models import Meeting, Project, ProjectSlug, ProjectStage
 from backend.security import keys
 from backend.settings import Settings
 from backend.storage.models import StorageConnection
-from backend.tenancy.models import Locale
+from backend.tenancy.models import FileStore, Locale, Tenant
 from backend.web.page_files import _in_project, stage_groups
 from backend.web.page_stages import _title
 
@@ -223,6 +224,11 @@ class Wait(Exception):
     read (why, for the log)."""
 
 
+async def _on_bucket(db: AsyncSession, project: Project) -> bool:
+    store = await db.scalar(select(Tenant.file_store).where(Tenant.id == project.tenant_id))
+    return store is FileStore.BUCKET
+
+
 async def _visible_files(db: AsyncSession, storage, project: Project) -> dict:
     """Every file the page shows now, by identity, with the stage it is in now."""
     inside = await _in_project(storage, project)
@@ -301,9 +307,14 @@ async def summarize(
         said = [e for e in said if still_said(shown, e)]
     visible = {}
     if files or any(e.item_id is not None for e in said):
-        if storage is None:
+        if await _on_bucket(db, project):
+            # A version is listed only once it is all there: nothing to settle.
+            places = await listing.shown_places(db, project.id)
+            visible = {item_id: (position, None) for item_id, position in places.items()}
+        elif storage is None:
             raise Wait("the office's files can't be read")  # nor can the page's
-        visible = await _visible_files(db, storage, project)
+        else:
+            visible = await _visible_files(db, storage, project)
     if files:
         # As the page shows them now: renamed or moved meanwhile, by their current
         # name and stage; taken down, left out (section 14).
@@ -313,7 +324,10 @@ async def summarize(
         # now, and would otherwise hold the email back for good. "Ours" is read
         # after the listing: a file changed while Drive was being read still waits.
         listed = datetime.now(UTC)
-        if any(listed - SETTLE < item.modified_at <= listed for _position, item in shown.values()):
+        if any(
+            item is not None and listed - SETTLE < item.modified_at <= listed
+            for _position, item in shown.values()
+        ):
             raise Wait("a file changed in the last minute")
         for position, _item in shown.values():
             counts[position] = counts.get(position, 0) + 1
@@ -493,7 +507,11 @@ async def deliver(
     # Disconnected ("Desconectar"), the office's pages are offline (plan section 9):
     # nothing goes, and nothing is dropped, until it reconnects.
     connection = await db.scalar(select(StorageConnection))
-    if connection is not None and connection.disconnected:
+    if (
+        connection is not None
+        and connection.disconnected
+        and not await _on_bucket(db, project)  # which needs no Drive (A50)
+    ):
         raise Wait("the office disconnected Drive: its pages are offline")
     summary = await summarize(db, storage, project, events, office, now)  # may Wait
     allowed = await subscribed(db, settings, office, project)

@@ -24,15 +24,20 @@ import { TextInput } from "../ui/TextInput";
 import { toast, toastError } from "../ui/Toast";
 import styles from "../ui/ui.module.css";
 import { useDismiss } from "../ui/useDismiss";
-import { fileSource, type Page } from "./format";
+import { fileSource, ownStorage, type Page } from "./format";
 import { fromComputer } from "./fileDrag";
 
 type Staff = NonNullable<Page["staff"]>;
 type FileItem = Schemas["FileOut"];
 type Match = Schemas["MatchOut"];
 
-export const UPLOAD_MAX_MB = 100; // the server checks it too
-const UPLOAD_MAX = UPLOAD_MAX_MB * 1024 * 1024;
+export const UPLOAD_MAX_MB = 100; // on Drive
+
+/** The largest file this office may send, in MB: more on Unio's own storage (A50). */
+export const maxMb = (staff: Staff) => staff.upload_max_mb ?? UPLOAD_MAX_MB;
+// The server's own limits: 500 million bytes there, 100 MiB on Drive.
+const maxBytes = (staff: Staff) =>
+  staff.upload_max_mb ? staff.upload_max_mb * 1_000_000 : UPLOAD_MAX_MB * 1024 * 1024;
 
 // Waits before trying again after a break: about half a minute in all.
 const RETRY_WAITS = [1000, 2000, 4000, 8000, 16000];
@@ -150,7 +155,13 @@ export async function sendFile(
   }
 }
 
-const message = (failure: unknown) => errorMessage(failure, { max: UPLOAD_MAX_MB });
+const message = (failure: unknown, max: number) => errorMessage(failure, { max });
+
+// New versions whose upload broke, by the file on this computer: sent again, the
+// server goes on with the version it had numbered (A50). Gone with the page.
+const broken = new Map<string, string>();
+const sameFile = (staff: Staff, file: File) =>
+  [staff.project_id, file.name, file.size, file.lastModified].join("/");
 
 /** Opens the upload and sends the file. `versionOf`: a file's key, to save this
  *  one as the next version of its document, in its folder; else `section`, the
@@ -163,8 +174,11 @@ export async function uploadFile(
   versionOf?: string,
   section?: string,
 ): Promise<void> {
-  if (file.size > UPLOAD_MAX) throw new ApiError("file_too_large");
+  if (file.size > maxBytes(staff)) throw new ApiError("file_too_large");
   const path = { project_id: staff.project_id, position };
+  const id = sameFile(staff, file);
+  const again = versionOf && broken.get(id);
+  broken.delete(id); // another at once is an upload of its own
   const opened = await call(
     api.POST("/api/projects/{project_id}/stages/{position}/uploads", {
       params: { path },
@@ -173,20 +187,40 @@ export async function uploadFile(
         name: file.name,
         size: file.size,
         mime_type: file.type,
+        ...(again ? { again } : {}),
         ...(versionOf ? { version_of: versionOf } : section ? { folder: section } : {}),
       },
     }),
   );
-  await sendFile(opened.upload_url, file, onProgress).catch((broke) =>
-    broke instanceof UploadBroke
+  await sendFile(opened.upload_url, file, onProgress).catch((broke) => {
+    if (versionOf && opened.upload) broken.set(id, opened.upload);
+    return broke instanceof UploadBroke
       ? call(
           api.POST("/api/projects/{project_id}/stages/{position}/uploads/failed", {
             params: { path },
             body: { name: file.name, size: file.size, status: broke.status, detail: broke.detail },
           }),
         ) // always an error: "upload_failed", with the support code
-      : Promise.reject(broke),
-  );
+      : Promise.reject(broke);
+  });
+  if (opened.upload) await reportDone(path, opened.upload);
+}
+
+/** Says the file is all there, so the page shows it (A50). The bytes are safe by
+ *  now: a break here is tried again, and the server finds it by itself later. */
+async function reportDone(path: { project_id: string; position: number }, upload: string, waits: number[] = RETRY_WAITS) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await call(
+        api.POST("/api/projects/{project_id}/stages/{position}/uploads/done", { params: { path }, body: { upload } }),
+      );
+      return;
+    } catch (failure) {
+      const again = failure instanceof ApiError && ["network", "files_unavailable"].includes(failure.code);
+      if (!again || attempt >= waits.length) throw failure;
+      await new Promise((resume) => setTimeout(resume, waits[attempt]));
+    }
+  }
 }
 
 type Answer = "version" | "separate" | "cancel";
@@ -284,7 +318,7 @@ export function StageDrop({
       setSending((all) => all.filter((item) => item.id !== id));
       return true;
     } catch (failure) {
-      update(id, { failed: message(failure) });
+      update(id, { failed: message(failure, maxMb(staff)) });
       return false;
     }
   };
@@ -293,7 +327,7 @@ export function StageDrop({
    *  One question at a time; the files then go up together. One too large asks
    *  nothing: it fails on its own when sent. */
   const choose = async (files: File[]) => {
-    const names = files.filter((file) => file.size <= UPLOAD_MAX).map((file) => file.name);
+    const names = files.filter((file) => file.size <= maxBytes(staff)).map((file) => file.name);
     // The server takes so many names a check: a large drop asks in batches.
     const matches: Match[] = [];
     for (let from = 0; from < names.length; from += LIMITS.uploadCheckNames) {
@@ -311,7 +345,7 @@ export function StageDrop({
     }
     const chosen: { file: File; versionOf?: string }[] = [];
     for (const file of files) {
-      const match = file.size <= UPLOAD_MAX && matches.find((candidate) => candidate.name === file.name);
+      const match = file.size <= maxBytes(staff) && matches.find((candidate) => candidate.name === file.name);
       if (!match) {
         chosen.push({ file });
         continue;
@@ -330,7 +364,7 @@ export function StageDrop({
     try {
       chosen = await choose(files);
     } catch (failure) {
-      toastError(failure, { max: UPLOAD_MAX_MB });
+      toastError(failure, { max: maxMb(staff) });
       return;
     }
     const queued = chosen.map(({ file, versionOf }) => ({ id: listed(file), file, versionOf }));
@@ -433,8 +467,8 @@ export function StageDrop({
           <label htmlFor={inputId}>{touch ? t("edit.tapToChoose") : t("edit.chooseFiles")}</label>
           <small>
             {section
-              ? t("edit.dropNoteSection", { section, max: UPLOAD_MAX_MB })
-              : t("edit.dropNote", { folder, max: UPLOAD_MAX_MB })}
+              ? t("edit.dropNoteSection", { section, max: maxMb(staff) })
+              : t(ownStorage(staff) ? "edit.dropNoteOwn" : "edit.dropNote", { folder, max: maxMb(staff) })}
           </small>
         </div>
       )}
@@ -540,7 +574,7 @@ export function FileMenu({
       toast(t("edit.newVersionSent", { name: file.name }));
       onChanged(); // the page lists Drive again (A10)
     } catch (failure) {
-      toastError(failure, { max: UPLOAD_MAX_MB });
+      toastError(failure, { max: maxMb(page.staff!) });
     } finally {
       setBusy(false);
       setSendingVersion(null);
@@ -554,16 +588,29 @@ export function FileMenu({
       toast(done);
       onChanged();
     } catch (failure) {
-      toastError(failure, { max: UPLOAD_MAX_MB });
+      toastError(failure, { max: maxMb(page.staff!) });
     } finally {
       setBusy(false);
     }
   };
+  const own = ownStorage(page.staff!);
   const hide = () =>
     act(
       () => call(api.POST("/api/pages/{slug}/files/{key}/hide", { params: { path } })),
       // Every version goes (the server hides the whole document).
-      t(file.older.length ? "edit.fileHiddenVersions" : "edit.fileHidden", { name: file.name }),
+      t(own ? "edit.fileHiddenOwn" : file.older.length ? "edit.fileHiddenVersions" : "edit.fileHidden", {
+        name: file.name,
+      }),
+    );
+  const show = () =>
+    act(
+      () => call(api.POST("/api/pages/{slug}/files/{key}/show", { params: { path } })),
+      t("edit.fileShown", { name: file.name }),
+    );
+  const archive = () =>
+    act(
+      () => call(api.POST("/api/pages/{slug}/files/{key}/archive", { params: { path } })),
+      t("edit.fileArchived", { name: file.name }),
     );
   // "Definir como capa": the image, cropped to the cover's shape here, goes up as the
   // cover (a copy: the file stays where it is).
@@ -686,10 +733,22 @@ export function FileMenu({
             </button>
           )}
           <hr />
-          <button type="button" role="menuitem" disabled={busy} onClick={() => void hide()}>
-            {t("edit.hideFile")}
-            <small>{t("edit.hideFileNote")}</small>
-          </button>
+          {file.hidden ? (
+            <button type="button" role="menuitem" disabled={busy} onClick={() => void show()}>
+              {t("edit.showFile")}
+            </button>
+          ) : (
+            <button type="button" role="menuitem" disabled={busy} onClick={() => void hide()}>
+              {t("edit.hideFile")}
+              <small>{t(own ? "edit.hideFileNoteOwn" : "edit.hideFileNote")}</small>
+            </button>
+          )}
+          {own && (
+            <button type="button" role="menuitem" disabled={busy} onClick={() => void archive()}>
+              {t("edit.archiveFile")}
+              <small>{t("edit.archiveFileNote")}</small>
+            </button>
+          )}
         </div>
       )}
       {open === "move" && (
@@ -917,6 +976,7 @@ export function SectionMenu({
         ),
       t("edit.sectionHidden", { name: section }),
     );
+  const own = ownStorage(staff);
   const others = sections.filter((other) => other !== section).map((other) => other.toLocaleLowerCase());
   return (
     // In the section's title, which folds the section on a click, and in the
@@ -945,7 +1005,7 @@ export function SectionMenu({
           </button>
           <button type="button" role="menuitem" onClick={() => setOpen("hide")}>
             {t("edit.hideSection")}
-            <small>{t("edit.hideSectionNote")}</small>
+            <small>{t(own ? "edit.hideSectionNoteOwn" : "edit.hideSectionNote")}</small>
           </button>
         </span>
       )}
@@ -965,8 +1025,12 @@ export function SectionMenu({
       {open === "hide" && (
         <ConfirmDialog
           title={t("edit.hideSectionAsk", { section })}
-          text={count ? t("edit.hideSectionMeans", { count, section }) : t("edit.hideSectionEmpty", { section })}
-          note={t("edit.hideSectionUndo")}
+          text={
+            count
+              ? t(own ? "edit.hideSectionMeansOwn" : "edit.hideSectionMeans", { count, section })
+              : t(own ? "edit.hideSectionEmptyOwn" : "edit.hideSectionEmpty", { section })
+          }
+          note={own ? (count ? t("edit.hideSectionUndoOwn") : undefined) : t("edit.hideSectionUndo")}
           confirm={t("edit.hideSection")}
           busy={busy}
           onConfirm={() => void hide()}
